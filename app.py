@@ -28,22 +28,22 @@ for key in list(st.session_state.keys()):
 # A light layer of styling on top of the theme in .streamlit/config.toml
 st.markdown("""
 <style>
-h1 { color: #0f2a4a; }
+h1 { color: #3a1f0d; }
 [data-testid="stMetric"] {
-    background: #ffffff; border: 1px solid #d6e2f0; border-left: 5px solid #1b4f8f;
-    border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(15, 42, 74, 0.08);
+    background: #ffffff; border: 1px solid #f3d9c6; border-left: 5px solid #e8661f;
+    border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(120, 60, 20, 0.10);
 }
-[data-testid="stMetricValue"] { color: #0f2a4a; }
+[data-testid="stMetricValue"] { color: #3a1f0d; }
 .st-key-toolbar {
-    background: linear-gradient(90deg, #0f2a4a 0%, #1b4f8f 100%); border-radius: 12px; padding: 10px 14px 4px 14px;
+    background: linear-gradient(90deg, #9a3412 0%, #ea6a1f 100%); border-radius: 12px; padding: 10px 14px 4px 14px;
 }
 .st-key-toolbar p, .st-key-toolbar label { color: #ffffff !important; }
 .st-key-toolbar button { background: rgba(255, 255, 255, 0.10); color: #ffffff; border-color: rgba(255, 255, 255, 0.35); }
 .st-key-toolbar button[aria-checked="true"] { background: #ffffff !important; border-color: #ffffff !important; }
-.st-key-toolbar button[aria-checked="true"] p { color: #0f2a4a !important; font-weight: 600; }
+.st-key-toolbar button[aria-checked="true"] p { color: #9a3412 !important; font-weight: 600; }
 .stTabs [data-baseweb="tab-list"] { gap: 4px; }
-.stTabs [data-baseweb="tab"] { background: #eef4fb; border-radius: 8px 8px 0 0; padding: 6px 12px; }
-.stTabs [aria-selected="true"] { background: #1b4f8f; }
+.stTabs [data-baseweb="tab"] { background: #fff4ec; border-radius: 8px 8px 0 0; padding: 6px 12px; }
+.stTabs [aria-selected="true"] { background: #d9531e; }
 .stTabs [aria-selected="true"] p { color: #ffffff; }
 </style>
 """, unsafe_allow_html=True)

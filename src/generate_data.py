@@ -12,14 +12,17 @@ also know the TRUE answer (how much each channel really drives), so we can
 check whether our model recovers it. This is exactly how a measurement team can
 pressure-test any MMM, whether it is built in-house or by a vendor.
 
-What the data contains (one row per week, 4 years: Jan 2022 - Dec 2025)
+What the data contains (one row per week, 9 years: Jan 2017 - Dec 2025)
 ------------------------------------------------------------------------
 * Business KPI: ``new_accounts`` = new customer accounts opened per week
   (chequing, savings, credit cards, mortgages).
 * Brand KPI: ``brand_consideration`` = % of surveyed adults who would consider
   MNB for their next bank product (a weekly brand tracker with survey noise).
-* 8 marketing channels (weekly spend in $ thousands):
-  TV, Paid Search, Social, Display, Radio, Out-of-Home (OOH), Email, Branch Promotions
+* 12 marketing channels (weekly spend in $ thousands), the mix a large Canadian
+  retail bank typically buys: TV, Online Video / CTV, Sports Sponsorships,
+  Out-of-Home (OOH), Radio & Audio, Paid Search, Social, Online Display,
+  Affiliates & Comparison Sites, Email / CRM, Direct Mail, Branch Promotions.
+  Spend shifts from traditional to digital media over the nine years.
 * TV creative: which ad was on air, and its pre-test score (1 to 5 stars).
 * 4 campaigns that overlap in time: Tax Season, Spring Mortgage,
   Back-to-School Student Banking, Holiday Cashback Card.
@@ -27,7 +30,9 @@ What the data contains (one row per week, 4 years: Jan 2022 - Dec 2025)
   (public data, see data/boc_policy_rate_monthly.csv), holidays, a
   competitor promotion index and weather (``severe_weather_days``: days in the
   week with a winter storm, extreme cold or heavy rain, which keep people away
-  from branches).
+  from branches), COVID-19 restrictions (0 to 1, shaped like Canada's lockdown
+  timeline) and a consumer confidence index (100 = normal) that dips with the
+  big external shocks listed in data/external_events.csv.
 * Business metric: ``new_deposits_m`` = deposits brought in by the new accounts ($M).
 * A separate MONTHLY brand funnel tracker (data/brand_tracker_monthly.csv), the
   kind a third-party research firm runs: aided awareness, consideration and
@@ -35,7 +40,7 @@ What the data contains (one row per week, 4 years: Jan 2022 - Dec 2025)
 
 How the "true world" works (the model does NOT see this)
 ---------------------------------------------------------
-1. Brand media (TV, OOH, Social, Radio) slowly build brand consideration.
+1. Brand media (TV, Online Video, Sports Sponsorships, OOH, Social, Radio) slowly build brand consideration.
    The effect lasts for months (long adstock).
 2. Higher consideration lifts new accounts every week (a "brand halo").
 3. All channels also have a short-term, direct effect on new accounts.
@@ -63,23 +68,34 @@ SEED = 4  # fixed random seed so everybody gets exactly the same data
 #    max_effect : the most new accounts per week the channel could ever drive
 # ---------------------------------------------------------------------------
 TRUE_PARAMS = {
-    "tv":            dict(mean_spend=450, decay=0.60, half_sat=1.0, shape=2.0, max_effect=4000),
-    "paid_search":   dict(mean_spend=250, decay=0.10, half_sat=0.8, shape=1.0, max_effect=3500),
-    "social":        dict(mean_spend=180, decay=0.30, half_sat=1.0, shape=1.5, max_effect=1400),
-    "display":       dict(mean_spend=120, decay=0.20, half_sat=1.0, shape=1.0, max_effect=1200),
-    "radio":         dict(mean_spend=90,  decay=0.40, half_sat=1.0, shape=1.5, max_effect=700),
+    "tv":            dict(mean_spend=430, decay=0.60, half_sat=1.0, shape=2.0, max_effect=3800),
+    "online_video":  dict(mean_spend=150, decay=0.40, half_sat=1.0, shape=1.5, max_effect=1300),
+    "sponsorships":  dict(mean_spend=100, decay=0.60, half_sat=1.0, shape=1.0, max_effect=450),
     "ooh":           dict(mean_spend=110, decay=0.50, half_sat=1.2, shape=1.5, max_effect=600),
+    "radio":         dict(mean_spend=90,  decay=0.40, half_sat=1.0, shape=1.5, max_effect=700),
+    "paid_search":   dict(mean_spend=250, decay=0.10, half_sat=0.8, shape=1.0, max_effect=3500),
+    "social":        dict(mean_spend=170, decay=0.30, half_sat=1.0, shape=1.5, max_effect=1400),
+    "display":       dict(mean_spend=110, decay=0.20, half_sat=1.0, shape=1.0, max_effect=1100),
+    "affiliates":    dict(mean_spend=60,  decay=0.10, half_sat=0.8, shape=1.0, max_effect=900),
     "email":         dict(mean_spend=30,  decay=0.10, half_sat=1.0, shape=1.0, max_effect=1100),
+    "direct_mail":   dict(mean_spend=70,  decay=0.30, half_sat=1.0, shape=1.0, max_effect=750),
     "branch_promos": dict(mean_spend=80,  decay=0.20, half_sat=1.0, shape=1.0, max_effect=1000),
 }
+
+# How each channel's budget drifts from 2017 to 2025 (x at the start -> x at the end):
+# the well-known shift from traditional to digital media
+SPEND_DRIFT = {"tv": (1.25, 0.8), "radio": (1.3, 0.75), "direct_mail": (1.4, 0.6), "online_video": (0.4, 1.6),
+               "paid_search": (0.8, 1.2), "social": (0.6, 1.4), "affiliates": (0.6, 1.4)}
 
 # 2. TRUE long-term brand parameters: how brand media build consideration
 #    max_points = the most consideration points (percentage points) a channel can add
 BRAND_PARAMS = {
-    "tv":     dict(decay=0.90, half_sat=1.0, shape=1.5, max_points=6.0),
-    "ooh":    dict(decay=0.85, half_sat=1.0, shape=1.0, max_points=2.5),
-    "social": dict(decay=0.80, half_sat=1.0, shape=1.0, max_points=1.5),
-    "radio":  dict(decay=0.80, half_sat=1.0, shape=1.0, max_points=1.0),
+    "tv":           dict(decay=0.90, half_sat=1.0, shape=1.5, max_points=5.5),
+    "online_video": dict(decay=0.85, half_sat=1.0, shape=1.0, max_points=1.5),
+    "sponsorships": dict(decay=0.92, half_sat=1.0, shape=1.0, max_points=1.5),
+    "ooh":          dict(decay=0.85, half_sat=1.0, shape=1.0, max_points=2.5),
+    "social":       dict(decay=0.80, half_sat=1.0, shape=1.0, max_points=1.2),
+    "radio":        dict(decay=0.80, half_sat=1.0, shape=1.0, max_points=1.0),
 }
 BASE_CONSIDERATION = 28.0     # % considering MNB with no brand advertising at all
 ACCOUNTS_PER_POINT = 400      # each extra consideration point = 400 more accounts per week
@@ -92,6 +108,16 @@ TRACKER_SAMPLE = 1500         # monthly brand tracker sample size
 #    (1 to 5 stars). Emotional, story-led ads tend to score higher than rational,
 #    product-led ads (a well-known finding in marketing science).
 CREATIVES = [
+    ("Banking, Simplified",      "Rational product", 2.5),
+    ("Grandma's Garden",         "Emotional story", 4.0),
+    ("Rate Table",               "Rational product", 2.0),
+    ("First Day of Work",        "Emotional story", 4.5),
+    ("Fees Down",                "Rational product", 3.0),
+    ("Home Team",                "Emotional story", 3.5),
+    ("Bank From Your Couch",     "Rational product", 3.0),
+    ("We're Still Here",         "Emotional story", 4.5),
+    ("Open in 5 Minutes",        "Rational product", 2.5),
+    ("Back Together",            "Emotional story", 4.0),
     ("First Home, First Key",    "Emotional story", 4.5),
     ("Rates Explained",          "Rational product", 2.0),
     ("Big Moves",                "Emotional story", 3.5),
@@ -104,16 +130,33 @@ CREATIVES = [
 
 # 4. Campaigns: (column, start month-day, end month-day, channels boosted, boost factor)
 CAMPAIGNS = [
-    ("campaign_tax_season",       "01-08", "04-15", ["paid_search", "email", "branch_promos"], 1.6),
-    ("campaign_spring_mortgage",  "03-01", "05-31", ["tv", "paid_search", "radio"], 1.7),
-    ("campaign_back_to_school",   "08-01", "09-20", ["social", "display", "ooh"], 1.9),
-    ("campaign_holiday_cashback", "11-01", "12-24", ["tv", "social", "email", "ooh"], 1.8),
+    ("campaign_tax_season",       "01-08", "04-15", ["paid_search", "email", "branch_promos", "affiliates"], 1.6),
+    ("campaign_spring_mortgage",  "03-01", "05-31", ["tv", "paid_search", "radio", "direct_mail"], 1.7),
+    ("campaign_back_to_school",   "08-01", "09-20", ["social", "display", "ooh", "online_video"], 1.9),
+    ("campaign_holiday_cashback", "11-01", "12-24", ["tv", "social", "email", "ooh", "affiliates", "direct_mail"], 1.8),
 ]
 
 
 def make_calendar() -> pd.DataFrame:
     """Weekly calendar (weeks start on Monday)."""
-    return pd.DataFrame({"week": pd.date_range("2022-01-03", "2025-12-29", freq="W-MON")})
+    df = pd.DataFrame({"week": pd.date_range("2017-01-02", "2025-12-29", freq="W-MON")})
+    df["covid_restrictions"] = covid_index(df["week"])
+    return df
+
+
+def covid_index(weeks: pd.Series) -> np.ndarray:
+    """How tight COVID-19 restrictions were (0 = none, 1 = full lockdown).
+
+    Synthetic, but shaped like Canada's real timeline: first lockdown from mid-March 2020,
+    partial reopening in summer 2020, second and third waves through spring 2021,
+    Omicron in January 2022, and restrictions lifted by spring 2022.
+    """
+    steps = [("2020-03-16", 1.0), ("2020-06-01", 0.6), ("2020-09-15", 0.75), ("2021-06-15", 0.4),
+             ("2021-12-20", 0.7), ("2022-02-14", 0.3), ("2022-04-01", 0.0)]
+    out = np.zeros(len(weeks))
+    for date, level in steps:
+        out[(weeks >= pd.Timestamp(date)).to_numpy()] = level
+    return out
 
 
 def add_campaign_flags(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
@@ -151,12 +194,20 @@ def add_spend(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
             # TV is bought in "flights": some weeks on air, some weeks dark
             base = (rng.random(n) < 0.7).astype(float)
             base[multiplier > 1] = 1.0  # always on air during campaigns
-        elif ch in ("radio", "ooh"):
+        elif ch in ("radio", "ooh", "direct_mail"):
             base = (rng.random(n) < 0.8).astype(float)
+        elif ch == "sponsorships":
+            # sports sponsorships follow the hockey season (October to April), plus a summer event
+            month = df["week"].dt.month.to_numpy()
+            base = np.where((month >= 10) | (month <= 4), 1.0, 0.25)
         else:
             base = np.ones(n)  # always-on digital channels
 
-        spend = base * multiplier * rng.lognormal(0, 0.45, n)  # week-to-week variation
+        lo, hi = SPEND_DRIFT.get(ch, (1.0, 1.0))
+        drift = np.linspace(lo, hi, n)
+        covid = df["covid_restrictions"].to_numpy()
+        cut = {"ooh": 0.75, "branch_promos": 0.9, "sponsorships": 0.6, "tv": 0.3, "radio": 0.3}.get(ch, 0.0)
+        spend = base * multiplier * drift * (1 - cut * covid) * rng.lognormal(0, 0.45, n)  # week-to-week variation
         df[ch] = (spend / spend.mean() * TRUE_PARAMS[ch]["mean_spend"]).round(1)
     return df
 
@@ -189,10 +240,44 @@ def add_controls(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
 
     # Competitor promotion intensity (0 = quiet, 1 = very aggressive sign-up bonuses)
     comp = np.clip(rng.normal(0.25, 0.08, len(df)), 0, 1)
-    for start in rng.choice(np.arange(5, len(df) - 8), size=8, replace=False):
+    for start in rng.choice(np.arange(5, len(df) - 8), size=len(df) // 26, replace=False):
         comp[start:start + 6] += 0.5
     df["competitor_promo_index"] = np.clip(comp, 0, 1).round(2)
+
+    # Consumer confidence (100 = normal): slow random drift plus the big external shocks
+    conf = 100 + np.cumsum(rng.normal(0, 0.6, len(df)))
+    conf -= np.linspace(0, conf[-1] - 100, len(df))  # keep the long-run level near 100
+    for date, depth, recovery_weeks in CONFIDENCE_SHOCKS:
+        since = ((df["week"] - pd.Timestamp(date)).dt.days / 7).to_numpy()
+        conf -= np.where(since >= 0, depth * np.exp(-np.clip(since, 0, None) / recovery_weeks), 0)
+    df["consumer_confidence"] = conf.round(1)
     return df
+
+
+# Major external events (real dates). Shown as markers on the timeline in the app.
+EXTERNAL_EVENTS = [
+    ("2018-10-24", "Policy rate reaches 1.75%", "Rates", "Peak of the 2017-18 Bank of Canada hiking cycle"),
+    ("2020-03-11", "COVID-19 declared a pandemic", "Health", "WHO declaration; lockdowns across Canada from mid-March"),
+    ("2020-03-27", "Emergency rate cut to 0.25%", "Rates", "Third Bank of Canada cut in March 2020"),
+    ("2020-12-14", "First COVID-19 vaccines in Canada", "Health", "Vaccination roll-out begins"),
+    ("2022-02-24", "Russia invades Ukraine", "Geopolitics", "Energy and food prices jump"),
+    ("2022-03-02", "Rate hikes begin", "Rates", "Fastest Bank of Canada hiking cycle in decades"),
+    ("2022-06-01", "Inflation peaks at 8.1%", "Economy", "Canadian CPI, June 2022"),
+    ("2023-07-12", "Policy rate peaks at 5.00%", "Rates", "Highest level since 2001"),
+    ("2024-06-05", "First rate cut", "Rates", "Bank of Canada starts easing"),
+    ("2025-03-04", "US tariffs on Canadian goods", "Trade", "Trade war hits business and consumer confidence"),
+    ("2025-06-13", "Israel-Iran war", "Geopolitics", "12-day war; US strikes on 22 June; ceasefire on 24 June"),
+]
+def events_frame() -> pd.DataFrame:
+    """The major external events as a table (also used directly by the app)."""
+    return pd.DataFrame(EXTERNAL_EVENTS, columns=["date", "event", "type", "detail"]).assign(
+        date=lambda d: pd.to_datetime(d["date"]))
+
+
+# (date, drop in consumer confidence, recovery time in weeks) - synthetic sizes. The drop decays as
+# exp(-weeks / recovery_weeks): after recovery_weeks about 63% of the drop has recovered (half after ~0.7x).
+CONFIDENCE_SHOCKS = [("2020-03-16", 22, 30), ("2022-02-24", 4, 8), ("2022-06-01", 9, 20),
+                     ("2025-03-04", 8, 14), ("2025-06-13", 4, 4)]
 
 
 def add_weather(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
@@ -227,11 +312,13 @@ def simulate_kpi(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     woy = df["week"].dt.isocalendar().week.to_numpy().astype(int)
     season = (1500 * np.cos(2 * np.pi * (woy - 10) / 52)     # spring peak (tax time, home buying)
               + 700 * np.cos(4 * np.pi * (woy - 36) / 52))   # September bump (students, moving)
-    baseline = 17000 + 12 * t
+    baseline = 15500 + 10 * t
     controls = (season
                 - 500 * (df["interest_rate"].to_numpy() - 3.0)   # higher rates -> fewer mortgages/loans
                 - 2500 * df["holiday_week"].to_numpy()
-                - 3000 * df["competitor_promo_index"].to_numpy())
+                - 3000 * df["competitor_promo_index"].to_numpy()
+                - 6000 * df["covid_restrictions"].to_numpy()               # branches closed or quiet
+                + 90 * (df["consumer_confidence"].to_numpy() - 100))       # confident people switch banks
     brand_halo = ACCOUNTS_PER_POINT * (df["_true_consideration"].to_numpy() - BASE_CONSIDERATION)
 
     creative_mult = df["tv_creative_score"].to_numpy() / 3.5
@@ -253,7 +340,7 @@ PUBLIC_COLS = (["week", "new_accounts", "brand_consideration"] + CHANNELS
                + ["tv_creative", "tv_creative_style", "tv_creative_score"]
                + [c[0] for c in CAMPAIGNS]
                + ["interest_rate", "holiday_week", "competitor_promo_index", "severe_weather_days",
-                  "new_deposits_m"])
+                  "covid_restrictions", "consumer_confidence", "new_deposits_m"])
 
 
 def build(seed: int = SEED):
@@ -306,6 +393,10 @@ def brand_tracker(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
 def main() -> None:
     data, truth = build(SEED)
     data.attrs.get("tracker", pd.DataFrame()).to_csv(DATA_DIR / "brand_tracker_monthly.csv", index=False)
+    # write to a temporary file first, then swap it in, so a reader never sees a half-written file
+    tmp = DATA_DIR / "external_events.csv.tmp"
+    events_frame().to_csv(tmp, index=False)
+    tmp.replace(DATA_DIR / "external_events.csv")
     data.to_csv(DATA_DIR / "bank_mmm_weekly.csv", index=False)   # what an analyst would receive
     truth.to_csv(DATA_DIR / "true_parameters.csv", index=False)  # the answer key
     print(f"Saved {len(data)} weeks to {DATA_DIR / 'bank_mmm_weekly.csv'}")

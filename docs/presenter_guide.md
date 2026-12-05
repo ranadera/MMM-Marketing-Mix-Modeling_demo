@@ -13,28 +13,35 @@ default settings ($450 first-year revenue per account). If you change the inputs
 
 ## The talk track
 
-Use the blue **toolbar** at the top of the page to jump to any chapter if someone asks a question out of order.
+Use the orange **toolbar** at the top of the page to jump to any chapter if someone asks a question out of order.
 If asked what data is in the model, open **2 Scorecard**: it lists every data source, real or synthetic.
 
 **1. Start with the answer (Executive summary, about 1 minute)**
-> "Marketing drives about a third of our new accounts, and every dollar returns about $2.88.
-> But if we only count this week's sales, that drops to $2.15. A quarter of marketing's value arrives later,
-> through the brand. And if we re-mix the same budget, we can add about 20,500 accounts, or $9.2M, a year."
+> "Over nine years, through COVID, the rate shock and the 2025 tariff and geopolitical shocks, marketing drove
+> about 37% of our new accounts, and every dollar returned about $2.63. If we only count this week's sales, that
+> drops to $2.08: a fifth of marketing's value arrives later, through the brand. And if we re-mix the same
+> $90M budget, we can add about 40,000 accounts a year, worth about $18M in first-year revenue."
+
+**1b. The outside world (chapter 1, 30 seconds)**
+> "Look at spring 2020: accounts fell almost 30% when branches closed. The model measures COVID, rates, consumer
+> confidence and weather separately, so marketing is neither blamed for the drop nor credited for the recovery."
+Hover the diamonds on the timeline to name each event.
 
 **2. Why the brand matters (chapter 4, about 1 minute)**
-> "Each point of brand consideration is worth about 500 accounts a week. TV, Out-of-Home and Radio look
+> "Each point of brand consideration is worth about 440 accounts a week. TV, Out-of-Home and Radio look
 > average on short-term sales, but strong once we count what they do for the brand. If we judged them on
 > short-term sales alone, we'd cut exactly the wrong things."
 
 **3. Creative is a multiplier (chapter 5, about 1 minute)**
 > "Our pre-test scores are not just a creative opinion: ads that scored higher consistently beat the model's
-> expectations. Moving from an average ad to our best kind of ad is worth about 38,000 accounts a year for the
+> expectations. Moving from an average ad to our best kind of ad is worth about 35,000 accounts a year for the
 > same TV budget. Story-led ads beat rate-and-feature ads."
 
 **4. Where to move the money, and what it is worth (chapter 8, about 1 minute)**
-> "Same budget, different mix. We take about $9.6M a year out of Paid Search, Online Display and Branch Promotions,
-> where the next dollar returns little, and put it into TV and Email. Next year that adds about 11,400 accounts, worth
-> $5.1M in first-year revenue, rising to about $9.2M a year once the brand effect has fully built. Expect a slow first quarter:
+> "Same budget, different mix. We move about $13.5M a year out of Social, Sports Sponsorships, Paid Search, Display
+> and Branch Promotions, where the next dollar returns little, and into TV, Radio & Audio, Out-of-Home and Email.
+> Next year that adds about 30,000 accounts, worth $13.5M in first-year revenue, rising to about $18M of first-year value a year once
+> the brand effect has fully built. Expect a slow first quarter:
 > the cuts show at once, the brand gains take months."
 Switch the scenario to *Cautious* and turn on *Keep the test first channels* to show the low-risk version.
 
@@ -53,9 +60,16 @@ Switch the scenario to *Cautious* and turn on *Keep the test first channels* to 
 Real data is confidential, and synthetic data lets us check the method against a known answer. It is the same
 idea you'd use to evaluate a vendor's model before trusting it.
 
+**Why cut sports sponsorships if they build the brand?**
+Be candid: chapter 10 shows the model *under*-estimates sponsorships (its estimate sits below the true value).
+Sponsorships are seasonal, small and slow, which is exactly what MMM measures worst. Treat that cut as
+"test first", and measure sponsorships with brand-lift studies, not MMM alone.
+
 **What external data is in the model?**
 The Bank of Canada policy rate (real, public), the Canadian and US holiday calendar, competitor sign-up bonus activity
-and weather (severe-weather days). Each storm day costs about 220 account openings, so January campaigns are not
+weather (severe-weather days), COVID-19 restrictions and consumer confidence. The timeline marks the real dates of
+the big shocks (pandemic, emergency rate cut, Ukraine invasion, inflation peak, rate peak, 2025 US tariffs, the June
+2025 Israel-Iran war). Each storm day costs about 220 account openings, so January campaigns are not
 blamed for the snow. Brand health comes from a weekly consideration tracker plus a monthly third-party style funnel
 survey (awareness, consideration, preference). In a real project you would add the bank's own pricing and
 product launches, macro data such as unemployment and housing starts, and search-trend data.
