@@ -18,9 +18,13 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 
-from generate_data import events_frame
+from generate_data import (
+    ACCOUNTS_PER_RATE_POINT, AVG_DEPOSIT, BONUS_HALF_SAT, BONUS_MAX_ACCOUNTS, COMP_MEDIA_ACCOUNTS, COMP_MEDIA_POINTS,
+    events_frame,
+)
 from mmm_model import (
-    BRAND_CHANNELS, BUSINESS_LINES, CHANNEL_FAMILY, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
+    BRAND_CHANNELS, BUSINESS_LINES, CHANNEL_FAMILY, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, PRICE_LEVERS,
+    forecast_next_year,
     optimise_budget, plan_outcome, reallocation_flows, response_curves, revenue_impact_forecast,
 )
 from ui_common import (
@@ -86,6 +90,7 @@ CHAPTERS = [
     "Brand: the long game",
     "One brand, many businesses",
     "Creative: the multiplier",
+    "Price & competition",
     "Where the next dollar works hardest",
     "Plan & forecast",
     "Budget reallocation forecast",
@@ -119,7 +124,7 @@ st.sidebar.caption("New to MMM? Open the **Beginner's guide** page at the top of
 # Toolbar: jump straight to any chapter from the top of the page
 # ---------------------------------------------------------------------------
 NAV = ["★ Summary", "1 Question", "2 Scorecard", "3 Drivers", "4 Brand", "5 Businesses", "6 Creative",
-       "7 Next dollar", "8 Plan", "9 Reallocate", "10 Decisions", "11 Confidence", "12 Method"]
+       "7 Price", "8 Next dollar", "9 Plan", "10 Reallocate", "11 Decisions", "12 Confidence", "13 Method"]
 
 
 def _nav() -> None:
@@ -301,6 +306,18 @@ people choose a bank: tax season, first homes, back-to-school and holiday spendi
     c3.metric("Brand consideration", f"{df.brand_consideration.mean():.0f}%", "weekly survey", delta_color="off")
     c4.metric(f"Marketing spend, {N_YEARS} years", f"${total_spend_k / 1000:,.0f}M")
 
+    st.markdown("#### The questions this review answers")
+    st.dataframe(pd.DataFrame([
+        ("How much did each channel drive?", "3. What drives new accounts"),
+        ("What was the ROI of each channel?", "4. Brand: the long game · 8. Where the next dollar works hardest"),
+        ("How should we allocate budget to maximise ROI?", "9. Plan & forecast · 10. Budget reallocation forecast"),
+        ("Should we change prices? If so, by how much?", "7. Price & competition (sign-up bonus, savings rate)"),
+        ("What is the impact of competitors' advertising?", "7. Price & competition (share of voice)"),
+        ("Have we saturated any channels?", "8. Where the next dollar works hardest (response curves)"),
+        ("How did COVID-19 affect the business?", "1. The business question (below)"),
+        ("What does marketing do for the brand, creative and other businesses?", "4. Brand · 5. Businesses · 6. Creative"),
+    ], columns=["Question", "Where to find the answer"]), hide_index=True, width="stretch")
+
     st.markdown("#### Nine years, and the outside world kept moving")
     yearly = df.set_index("week").new_accounts.rolling(13, center=True, min_periods=4).mean()
     fig = go.Figure()
@@ -466,6 +483,10 @@ elif chapter == "Business & brand scorecard":
         ("Bank of Canada policy rate", "Bank of Canada", "Monthly", "Outside factor", "Real, public"),
         ("Holidays (Canada and US)", "Public calendar", "Weekly", "Outside factor", "Real calendar"),
         ("Competitor sign-up bonus activity", "Competitive intelligence", "Weekly", "Outside factor", "Synthetic"),
+        ("Competitor advertising spend ($M)", "Ad-spend monitoring service", "Weekly", "Outside factor, share of voice", "Synthetic"),
+        ("Our sign-up bonus and savings rate", "Product and pricing team", "Weekly", "Pricing levers", "Synthetic"),
+        ("Stock market index", "Market data feed", "Weekly", "Outside factor (direct investing)", "Synthetic"),
+        ("Business banking, investing and insurance sales", "Line-of-business systems", "Weekly", "Business-line KPIs", "Synthetic"),
         ("Severe-weather days", "Weather service", "Weekly", "Outside factor", "Synthetic"),
         ("COVID-19 restrictions (0 to 1)", "Government response tracker", "Weekly", "Outside factor",
          "Synthetic, shaped like Canada's timeline"),
@@ -500,15 +521,17 @@ elif chapter == "What drives new accounts":
     top = roi.sort_values("accounts", ascending=False).iloc[0]
     header(f"{1 - media_share:.0%} of accounts come from our base. Marketing adds the other {media_share:.0%}.",
            f"Our brand, branches and the seasons bring in most accounts every week. Marketing adds {media_share:.0%} on top, and "
-           f"<b>{top.channel}</b> is the biggest single driver. Interest rates, competitor bonuses and the weather also move the numbers, "
+           f"<b>{top.channel}</b> is the biggest single driver. Our bonus offers, interest rates, rivals' bonuses and advertising, and the weather also "
+           "move the numbers, "
            "so the model separates them out before giving marketing any credit.")
     stack = contrib[LABELS].T.groupby(FAMILY_OF).sum().T
+    stack.insert(0, "Bonus & rate offers", contrib[list(PRICE_LEVERS.values())].sum(axis=1))
     stack.insert(0, "Base (no marketing)", contrib["Baseline"] + contrib[list(OUTSIDE_FACTORS.values())].sum(axis=1))
     stack.insert(0, "week", contrib["week"])
-    order = ["Base (no marketing)"] + list(FAMILY_COLORS)
+    order = ["Base (no marketing)", "Bonus & rate offers"] + list(FAMILY_COLORS)
     long_c = stack.melt(id_vars="week", value_vars=order, var_name="Driver", value_name="accounts")
     fig = px.area(long_c, x="week", y="accounts", color="Driver",
-                  color_discrete_map={**FAMILY_COLORS, "Base (no marketing)": BASE_GREY},
+                  color_discrete_map={**FAMILY_COLORS, "Base (no marketing)": BASE_GREY, "Bonus & rate offers": PALETTE[3]},
                   category_orders={"Driver": order}, labels={"accounts": "Accounts per week", "week": ""})
     fig.update_traces(line=dict(width=0.5))
     add_events(fig)
@@ -778,7 +801,118 @@ elif chapter == "Creative: the multiplier":
 
 
 # ===========================================================================
-# 7. WHERE THE NEXT DOLLAR WORKS HARDEST
+# 7. PRICE & COMPETITION
+# ===========================================================================
+elif chapter == "Price & competition":
+    base_week = float(df["new_accounts"].iloc[-52:].mean())
+    offers = df.loc[df.signup_bonus > 0, "signup_bonus"]
+    current_bonus = float(offers.iloc[-20:].mean()) if len(offers) else 0.0
+    bonus_value = st.session_state.setdefault("price_value", 1200)
+    claim = st.session_state.setdefault("price_claim", 4) / 100
+    grid = np.arange(0, 825, 25, dtype=float)
+    extra = model.bonus_response(grid)
+    payout = grid * (claim * base_week + extra)        # everyone the bonus won claims it, plus some who'd have come anyway
+    net = extra * bonus_value - payout                 # $ per offer week
+    best = float(grid[int(np.argmax(net))])
+    net_at = lambda b: float(np.interp(b, grid, net))  # noqa: E731
+    rate_k = float(model.sales.coefs["savings_rate_premium"])
+    rate_cost = 0.0025 * AVG_DEPOSIT * base_week / (0.25 * rate_k) if rate_k > 0 else np.nan
+    comp_direct = float(model.sales.coefs["competitor_media_m"])
+    comp_brand = float(model.brand.coefs["competitor_media_m"]) * model.k_brand
+    comp_total = comp_direct + comp_brand
+    # share of voice compares like with like: our paid advertising (not email, mail or branch) vs rivals' advertising
+    paid = [c for c in CHANNELS if CHANNEL_FAMILY[c] in ("Brand & reach", "Digital performance")]
+    ours_m = df[paid].sum(axis=1) / 1000
+    sov = ours_m / (ours_m + df["competitor_media_m"])
+
+    header(f"Our best sign-up bonus is about ${best:,.0f}, and every extra $1M of rival advertising costs us "
+           f"{-comp_total:,.0f} accounts a week",
+           f"Price, for a bank, is the sign-up bonus and the savings rate. The bonus works, but with diminishing returns, "
+           f"and we pay it to people who would have joined anyway: beyond about <b>${best:,.0f}</b> each extra dollar loses money. "
+           f"A higher savings rate buys accounts at ≈ ${rate_cost:,.0f} each, far more than they are worth in year one. "
+           f"Rivals' advertising pulls accounts and consideration away from us, so share of voice matters.")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Best sign-up bonus", f"${best:,.0f}", f"recent offers ≈ ${current_bonus:,.0f}", delta_color="off")
+    c2.metric("Gain from moving to it", f"${(net_at(best) - net_at(current_bonus)) / 1000:,.0f}K / wk",
+              help="Per offer week. Net value (customers won × value − bonus paid) at the best bonus vs the recent average")
+    c3.metric("Cost per account, +0.25 pt rate", f"${rate_cost:,.0f}",
+              help=f"Extra interest on the opening deposits of all new accounts (≈ ${AVG_DEPOSIT:,} each) for a year, "
+                   "divided by the extra accounts the higher rate brings")
+    c4.metric("Rivals +$1M / week of ads", f"{comp_total:,.0f} / wk",
+              f"{comp_brand:,.0f} via brand", delta_color="off",
+              help="Accounts lost per week; part of the loss comes through lower brand consideration")
+
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        fig = go.Figure()
+        fig.add_scatter(x=grid, y=net / 1000, name="Net value per offer week", line=dict(color=LONG_C, width=2.5),
+                        hovertemplate="$%{x:,.0f} bonus: net $%{y:,.0f}K per offer week<extra></extra>")
+        fig.add_scatter(x=grid, y=extra * bonus_value / 1000, name="Value of customers won",
+                        line=dict(color=PALETTE[0], width=2, dash="dot"),
+                        hovertemplate="$%{x:,.0f} bonus: $%{y:,.0f}K of customers won<extra></extra>")
+        fig.add_scatter(x=grid, y=payout / 1000, name="Bonus paid out", line=dict(color=GREY, width=2, dash="dash"),
+                        hovertemplate="$%{x:,.0f} bonus: $%{y:,.0f}K paid out<extra></extra>")
+        fig.add_vline(x=best, line=dict(color=LONG_C, width=1, dash="dot"),
+                      annotation_text=f"best ≈ ${best:,.0f}", annotation_position="top")
+        fig.add_vline(x=current_bonus, line=dict(color=GREY, width=1, dash="dot"),
+                      annotation_text="recent", annotation_position="bottom right")
+        fig.update_layout(title="Should we change the bonus? Value won vs bonus paid, per offer week",
+                          xaxis_title="Sign-up bonus ($)", xaxis_tickprefix="$", yaxis_title="$K per offer week",
+                          legend=dict(orientation="h", y=-0.22))
+        show(fig, 430)
+        p1, p2 = st.columns(2)
+        p1.number_input("Value of a customer won by the bonus ($, 3 years)", 200, 5000, step=100, key="price_value",
+                        help="Bonus customers open a main chequing account, so we value them over three years")
+        st.caption(f"Unlike the rest of the review (first-year value, ${value_per_account:,} per account), the bonus is judged "
+                   "on three-year value: a bonus buys a main chequing relationship, and judging it on year one alone "
+                   "would say never to offer one. Set the value to the sidebar figure to see the first-year view. "
+                   "The curve is per week while an offer runs: the model finds no carry-over after an offer ends.")
+        p2.number_input("New customers who claim the bonus anyway (%)", 0, 30, step=1, key="price_claim",
+                        help="People who would have joined without the bonus but still qualify for it")
+    with right:
+        yearly_sov = sov.groupby(df.week.dt.year).mean()
+        fig = go.Figure(go.Bar(x=yearly_sov.index.astype(str), y=yearly_sov.values, marker_color=LONG_C,
+                               text=[f"{v:.0%}" for v in yearly_sov.values], textposition="outside", cliponaxis=False,
+                               hovertemplate="%{x}: %{y:.0%} share of voice<extra></extra>"))
+        fig.update_layout(title="Share of voice: our paid ads ÷ all banks' ads", yaxis_tickformat=".0%",
+                          yaxis_range=[0, max(0.4, float(yearly_sov.max()) * 1.25)])
+        show(fig, 300, "closest")
+        st.markdown(f"""
+**What moves accounts, per week**
+* Each **$100 of sign-up bonus** at today's level: about {float(model.bonus_response(current_bonus + 50) - model.bonus_response(current_bonus - 50)):,.0f} accounts
+* Each **+0.25 point** of savings-rate premium: about {0.25 * rate_k:,.0f} accounts
+* Each **extra $1M** of rival advertising: about {comp_total:,.0f} accounts ({comp_direct:,.0f} at once, {comp_brand:,.0f} through lower consideration)
+""")
+    if DETAIL:
+        fig = go.Figure()
+        fig.add_scatter(x=df.week, y=df.competitor_media_m, name="Rival banks' advertising", line=dict(color=GREY, width=1.5))
+        fig.add_scatter(x=df.week, y=ours_m, name="Our advertising", line=dict(color=LONG_C, width=1.5))
+        fig.update_layout(title="Weekly advertising, $M: rivals vs us", yaxis_tickprefix="$", yaxis_ticksuffix="M")
+        add_events(fig, numbered=False)
+        show(fig, 320)
+        fig = go.Figure(go.Bar(x=df.week, y=df.signup_bonus, marker_color=PALETTE[3],
+                               hovertemplate="%{x|%d %b %Y}: $%{y:,.0f} bonus<extra></extra>"))
+        fig.update_layout(title="Our sign-up bonus offers ($): two a year, different amounts each time", yaxis_tickprefix="$")
+        show(fig, 260, "closest")
+    if ANALYST:
+        with st.expander("For analysts: how price and competition are modelled", expanded=True):
+            st.markdown(f"""
+* The **sign-up bonus** enters the accounts equation like a channel, with carry-over and a saturation curve fitted by the
+  same grid search, so the model can find the point of diminishing returns. Offers change size and timing every year,
+  which is what makes the curve readable; a bonus that never changed could not be priced from history.
+* The **savings-rate premium** (our rate minus the big-bank average) enters as a straight-line effect: {rate_k:,.0f} accounts
+  per point. Cost assumes the premium is paid for a year on the opening deposits of all new accounts.
+* **Rival advertising** ($M per week, from an ad-spend monitoring service) enters both equations: it lowers consideration
+  ({model.brand.coefs['competitor_media_m']:+.2f} points per $1M) and accounts directly ({comp_direct:+,.0f} per $1M).
+* Hidden truth for comparison: bonus curve max {BONUS_MAX_ACCOUNTS:,} accounts, half-way at ${BONUS_HALF_SAT}; rate
+  premium {ACCOUNTS_PER_RATE_POINT} per point; rival ads {COMP_MEDIA_ACCOUNTS} accounts and {COMP_MEDIA_POINTS} points per $1M.
+* A real pricing decision also needs a test: run two bonus levels in matched regions before changing it everywhere.
+""")
+    footer()
+
+
+# ===========================================================================
+# 8. WHERE THE NEXT DOLLAR WORKS HARDEST
 # ===========================================================================
 elif chapter == "Where the next dollar works hardest":
     by_mroi = roi.sort_values("mROI", ascending=False)
@@ -834,7 +968,7 @@ elif chapter == "Where the next dollar works hardest":
 
 
 # ===========================================================================
-# 8. PLAN & FORECAST
+# 9. PLAN & FORECAST
 # ===========================================================================
 elif chapter == "Plan & forecast":
     header(f"The recommended plan adds ≈ {uplift_accounts_yr:,.0f} accounts a year without spending more",
@@ -904,7 +1038,7 @@ elif chapter == "Plan & forecast":
 
 
 # ===========================================================================
-# 9. BUDGET REALLOCATION FORECAST
+# 10. BUDGET REALLOCATION FORECAST
 # ===========================================================================
 elif chapter == "Budget reallocation forecast":
     st.session_state.setdefault("realloc_scenario", "Recommended")
@@ -1062,7 +1196,7 @@ elif chapter == "Budget reallocation forecast":
 
 
 # ===========================================================================
-# 10. RECOMMENDATIONS & DECISIONS
+# 11. RECOMMENDATIONS & DECISIONS
 # ===========================================================================
 elif chapter == "Recommendations & decisions":
     header("Re-mix, protect the brand, raise the creative bar, and test before the big moves",
@@ -1097,12 +1231,13 @@ elif chapter == "Recommendations & decisions":
 | 4 | Geo-test the unstable channels before the full move, and the biggest stable moves soon after | Analytics | Test vs control regions |
 | 5 | Refresh the model every quarter with one command; spend analyst time on insight | Analytics | Report ready the week data lands |
 | 6 | Report marketing value across every business line; use B2B tracking and pipeline measures for Commercial and Capital Markets | CMO / Finance | One scorecard for all lines |
+| 7 | Set the sign-up bonus near the best level in chapter 7, test two levels by region first; don't buy accounts with rate premiums | Product / Pricing | Net value per offer week |
 """)
     footer()
 
 
 # ===========================================================================
-# 11. HOW CONFIDENT ARE WE?
+# 12. HOW CONFIDENT ARE WE?
 # ===========================================================================
 elif chapter == "How confident are we?":
     ho, n_ho = R["holdout"], R["holdout_weeks"]
@@ -1164,7 +1299,7 @@ confounding · collinearity · calibration with experiments · long-term effects
 
 
 # ===========================================================================
-# 12. APPENDIX: METHOD
+# 13. APPENDIX: METHOD
 # ===========================================================================
 else:
     header("Appendix: how the analysis was done",
@@ -1172,13 +1307,15 @@ else:
            "Simple on purpose, so every number can be traced.")
     st.markdown(f"""
 1. **Data:** {len(df)} weeks ({YEARS}) of new accounts, a brand-consideration survey, spend in {len(CHANNELS)} channels,
-   TV creative scores, 4 campaigns, the Bank of Canada policy rate, holidays, competitor activity, severe-weather days,
+   TV creative scores, 4 campaigns, our sign-up bonus and savings rate, the Bank of Canada policy rate, holidays,
+   competitor promotions and advertising, severe-weather days,
    COVID-19 restrictions, consumer confidence, new deposits and a monthly brand funnel tracker. All synthetic except the
    policy rate, the holiday calendar and the dates of the major external events.
 2. **Media effects:** every channel gets *carry-over* (an ad keeps working for a while) and *diminishing returns*
    (each extra dollar works a little less hard). TV is weighted by creative quality.
-3. **Brand equation:** brand consideration = base + slow-building effects of the brand channels ({", ".join(CHANNEL_LABELS[c] for c in BRAND_CHANNELS)}) + competitors.
-4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors + weather
+3. **Brand equation:** brand consideration = base + slow-building effects of the brand channels ({", ".join(CHANNEL_LABELS[c] for c in BRAND_CHANNELS)}) + competitor promotions and advertising.
+4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors (promotions and
+   advertising) + weather + sign-up bonus (with diminishing returns) + savings-rate premium
    + COVID-19 restrictions + consumer confidence + k × consideration + short-term effects of all {len(CHANNELS)} channels.
 5. **Business lines:** the same model, with the shared brand equation, also explains new small-business accounts,
    direct-investing clients (with a stock-market index) and insurance policies. Commercial Banking and Capital Markets
@@ -1198,7 +1335,7 @@ One command (`python src/run_pipeline.py`) refreshes all of it. The concepts are
             "Curve shape": p["shape"],
             "Max accounts / week": round(model.sales.coefs[c]),
             "Brand carry-over": model.brand.media_params[c]["decay"] if c in BRAND_CHANNELS else None,
-        } for c, p in model.sales.media_params.items()])
+        } for c, p in ((c, model.sales.media_params[c]) for c in CHANNELS)])
         st.dataframe(params, hide_index=True, width="stretch")
     st.markdown("#### How this compares with open-source MMM tools")
     st.markdown("""
