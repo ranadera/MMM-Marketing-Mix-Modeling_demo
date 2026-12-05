@@ -320,14 +320,18 @@ def plan_outcome(m: BankMMM, weekly_plan: dict, value_per_account: float, creati
 
 
 def optimise_budget(m: BankMMM, total_weekly_budget: float, max_change: float = 0.5,
-                    creative_score=None) -> dict:
+                    creative_score=None, hold=()) -> dict:
     """Split a fixed weekly budget to get the most new accounts (short + long term).
 
     Each channel may move at most +/- `max_change` (50%) from today's spend,
     which keeps the recommendation realistic (no channel is switched off).
+    Channels listed in `hold` stay at today's spend (e.g. until a test confirms them).
     """
     current = np.array([m.data[ch].mean() for ch in CHANNELS])
     lo, hi = current * (1 - max_change), current * (1 + max_change)
+    for i, ch in enumerate(CHANNELS):
+        if ch in hold:
+            lo[i] = hi[i] = current[i]
 
     def neg_accounts(x):
         return -sum(float(m.weekly_response(ch, x[i], creative_score)) for i, ch in enumerate(CHANNELS))
@@ -382,3 +386,43 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     cs = m.sales.coefs
     pred = cs["intercept"] + X[cs.index[1:]].to_numpy() @ cs.iloc[1:].to_numpy()
     return pd.DataFrame({"week": fut["week"], "forecast_accounts": pred[-weeks:]})
+
+
+def reallocation_flows(current: dict, plan: dict, min_move: float = 0.5) -> pd.DataFrame:
+    """Turn two plans into "take $X from channel A and give it to channel B" moves.
+
+    Budget freed from the channels that are cut is shared out across the channels that
+    grow, in proportion to how much each one grows. ($K per week; tiny moves are dropped.)
+    """
+    delta = {ch: plan[ch] - current[ch] for ch in CHANNELS}
+    cuts = {ch: -d for ch, d in delta.items() if d < -min_move}
+    grows = {ch: d for ch, d in delta.items() if d > min_move}
+    total_grow = sum(grows.values())
+    rows = []
+    for c, cut in cuts.items():
+        for g, grow in grows.items():
+            rows.append({"from": c, "to": g, "weekly_$K": cut * grow / total_grow})
+    return pd.DataFrame(rows, columns=["from", "to", "weekly_$K"])
+
+
+def revenue_impact_forecast(m: BankMMM, plan: dict, value_per_account: float, creative_score=None,
+                            weeks: int = 52) -> dict:
+    """Forecast next year's accounts and revenue under today's plan and under `plan`.
+
+    Both stages of the model add up channel by channel, so the difference between the
+    two forecasts can be split exactly into one piece per channel (the "waterfall").
+    Returns the two weekly forecasts and the per-channel change in accounts.
+    """
+    current = {ch: m.data[ch].mean() for ch in CHANNELS}
+    base = forecast_next_year(m, current, creative_score, weeks)
+    new = forecast_next_year(m, plan, creative_score, weeks)
+    by_channel = {}
+    for ch in CHANNELS:
+        one = dict(current, **{ch: plan[ch]})
+        by_channel[ch] = float((forecast_next_year(m, one, creative_score, weeks).forecast_accounts
+                                - base.forecast_accounts).sum())
+    weekly = pd.DataFrame({"week": base["week"], "today_accounts": base["forecast_accounts"],
+                           "plan_accounts": new["forecast_accounts"]})
+    weekly["today_revenue_$K"] = weekly["today_accounts"] * value_per_account / 1000
+    weekly["plan_revenue_$K"] = weekly["plan_accounts"] * value_per_account / 1000
+    return {"weekly": weekly, "by_channel_accounts": by_channel}

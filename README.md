@@ -29,15 +29,22 @@ then the chart that proves it. Previous / next buttons let you present it like a
 | 4. Creative: the multiplier | Do pre-test scores predict in-market results, and what is a better ad worth? |
 | 5. Where the next dollar works hardest | ROI vs marginal ROI, response curves |
 | 6. Plan & forecast | What-if sliders, the recommended plan and a 52-week forecast |
-| 7. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
-| 8. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
-| 9. Appendix: method | How the analysis was done, and its limits |
+| 7. Budget reallocation forecast | Which channels to cut, where the money goes, and the revenue impact next year |
+| 8. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
+| 9. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
+| 10. Appendix: method | How the analysis was done, and its limits |
+
+The **Budget reallocation forecast** keeps the total budget fixed and shows: a "from → to" flow of the money moved,
+a waterfall of next year's revenue change by channel, and a monthly forecast of the extra revenue as it builds up.
+Three scenarios (Cautious ±20%, Recommended ±50%, Bold ±80% per channel) and a switch to hold the *test first*
+channels at today's budget. Helpers: `reallocation_flows()` and `revenue_impact_forecast()` in `src/mmm_model.py`.
 
 A **Detail level** switch (Executive / Detailed / Analyst) adds tables, extra charts and method notes when needed.
 
 ### 🎓 Beginner's guide to MMM
-Ten short lessons in plain language, kept apart from the executive story: MMM in one minute, the building blocks,
-adstock, saturation, brand vs short-term effects, ROI vs marginal ROI (worked example), how the model learns,
+Eleven short lessons in plain language, kept apart from the executive story: MMM in one minute, the building blocks,
+adstock, saturation, brand vs short-term effects, ROI vs marginal ROI (worked example), moving budget and
+forecasting the result, how the model learns,
 where MMM fits in marketing strategy, how to read each chart, and a glossary with a quick quiz.
 
 ## Quick start
@@ -68,7 +75,7 @@ data/bank_mmm_weekly.csv       The dataset an analyst would receive (209 weeks, 
 data/boc_policy_rate_monthly.csv  Bank of Canada policy rate (public data)
 data/true_parameters.csv       The true effects used to simulate the data (for checking the model)
 data/model_results.pkl         Saved model results used by the app
-docs/presenter_guide.md        A 5-minute talk track and likely questions
+docs/presenter_guide.md        A 6-minute talk track and likely questions
 ```
 
 ## The data

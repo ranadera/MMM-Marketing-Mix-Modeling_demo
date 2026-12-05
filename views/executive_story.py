@@ -19,7 +19,7 @@ import streamlit as st
 
 from mmm_model import (
     BRAND_CHANNELS, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
-    optimise_budget, plan_outcome, response_curves,
+    optimise_budget, plan_outcome, reallocation_flows, response_curves, revenue_impact_forecast,
 )
 from ui_common import (
     BANK, BASE_GREY, COLORS, GREY, INK, LABELS, LONG_C, PALETTE, ROOT, SHORT_C,
@@ -45,6 +45,7 @@ CHAPTERS = [
     "Creative: the multiplier",
     "Where the next dollar works hardest",
     "Plan & forecast",
+    "Budget reallocation forecast",
     "Recommendations & decisions",
     "How confident are we?",
     "Appendix: method",
@@ -87,6 +88,20 @@ def best_plan(_m, budget):
     return optimise_budget(_m, budget, creative_score=3.5)
 
 
+# Reallocation scenarios: how far any one channel may move from today's spend
+SCENARIOS = {"Cautious": 0.2, "Recommended": 0.5, "Bold": 0.8}
+
+
+@st.cache_data
+def scenario_plan(_m, budget, max_change, hold):
+    return optimise_budget(_m, budget, max_change, creative_score=3.5, hold=hold)
+
+
+@st.cache_data
+def scenario_forecast(_m, plan_values):
+    return revenue_impact_forecast(_m, dict(zip(CHANNELS, plan_values)), 1.0, creative_score=3.5)
+
+
 # All plan comparisons assume an average (3.5-star) TV ad, the same as the planner's "today"
 opt_plan = best_plan(model, weekly_budget)
 today_out = plan_outcome(model, avg_spend, value_per_account, creative_score=3.5)
@@ -96,7 +111,7 @@ uplift_rev_yr = uplift_accounts_yr * value_per_account / 1e6
 uplift_pct = opt_out.weekly_accounts.sum() / today_out.weekly_accounts.sum() - 1
 
 # Stability of each channel's estimate = how much its ROI moved across 6 re-runs on
-# re-simulated data (chapter 8). NOTE: this measures repeatability, not accuracy: a
+# re-simulated data (see 'How confident are we?'). NOTE: this measures repeatability, not accuracy: a
 # stable estimate can still be biased, so big moves are still worth validating.
 _stab = R["stability"].groupby("channel")["estimated_ROI"].agg(["min", "max", "median"])
 _spread = (_stab["max"] - _stab["min"]) / _stab["median"]
@@ -557,9 +572,160 @@ elif chapter == CHAPTERS[6]:
 
 
 # ===========================================================================
-# 7. RECOMMENDATIONS & DECISIONS
+# 7. BUDGET REALLOCATION FORECAST
 # ===========================================================================
 elif chapter == CHAPTERS[7]:
+    st.session_state.setdefault("realloc_scenario", "Recommended")
+    st.session_state.setdefault("realloc_hold", False)
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        scenario = st.segmented_control(
+            "How far may any one channel move?", list(SCENARIOS), key="realloc_scenario",
+            format_func=lambda s: f"{s} (±{SCENARIOS[s]:.0%})",
+            help="The total budget never changes. A bolder scenario lets the model move more money, "
+                 "but further from what we have seen in the data.") or "Recommended"
+    with c2:
+        st.write("")
+        hold = st.toggle("Keep the *test first* channels at today's budget", key="realloc_hold",
+                         help=f"Holds {', '.join(CHANNEL_LABELS[c] for c in CHANNELS if CHANNEL_LABELS[c] in UNCERTAIN)} "
+                              "where they are until a geo test confirms the model.")
+    held = tuple(c for c in CHANNELS if hold and CHANNEL_LABELS[c] in UNCERTAIN)
+    r_plan = scenario_plan(model, weekly_budget, SCENARIOS[scenario], held)
+    fc = scenario_forecast(model, tuple(r_plan[c] for c in CHANNELS))
+    wk = fc["weekly"].assign(today_rev=lambda d: d.today_accounts * value_per_account / 1e6,
+                             plan_rev=lambda d: d.plan_accounts * value_per_account / 1e6)
+    gain_acc = float((wk.plan_accounts - wk.today_accounts).sum())
+    gain_rev = gain_acc * value_per_account / 1e6
+    flows = reallocation_flows(avg_spend, r_plan)
+    moved_m = flows["weekly_$K"].sum() * 52 / 1000
+    delta = {c: r_plan[c] - avg_spend[c] for c in CHANNELS}
+    cut_names = [CHANNEL_LABELS[c] for c in sorted(CHANNELS, key=lambda c: delta[c]) if delta[c] < -0.5][:2]
+    grow_names = [CHANNEL_LABELS[c] for c in sorted(CHANNELS, key=lambda c: -delta[c]) if delta[c] > 0.5][:2]
+    next_year = df.week.max().year + 1
+    ss_gain = (sum(float(model.weekly_response(c, r_plan[c], 3.5)) for c in CHANNELS)
+               - today_out.weekly_accounts.sum()) * 52
+
+    header(f"Moving ${moved_m:,.1f}M from {' and '.join(cut_names)} into {' and '.join(grow_names)} "
+           f"adds ≈ ${gain_rev:,.1f}M of revenue in {next_year}",
+           f"Same total budget, different mix. The model forecasts <b>{gain_acc:,.0f} extra new accounts</b> in {next_year} "
+           f"(≈ {gain_acc / (today_out.weekly_accounts.sum() * 52):+.0%} on accounts driven by marketing). The gain builds through the year, because brand "
+           f"effects take months to arrive.")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Budget moved between channels", f"${moved_m:,.1f}M / yr",
+              f"{moved_m / annual_budget_m:.0%} of the ${annual_budget_m:,.0f}M budget", delta_color="off", delta_arrow="off")
+    k2.metric("Total media budget", f"${annual_budget_m:,.1f}M", "unchanged", delta_color="off", delta_arrow="off")
+    k3.metric(f"Extra new accounts in {next_year}", f"+{gain_acc:,.0f}")
+    k4.metric(f"Extra revenue in {next_year}", f"+${gain_rev:,.1f}M",
+              f"≈ ${ss_gain * value_per_account / 1e6:,.1f}M a year once fully built", delta_color="off", delta_arrow="off")
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        # Sankey: channels that give budget (left) -> channels that receive it (right)
+        cuts = list(dict.fromkeys(flows["from"]))
+        grows = list(dict.fromkeys(flows["to"]))
+        nodes = [f"{CHANNEL_LABELS[c]}  −${-delta[c] * 52 / 1000:,.1f}M" for c in cuts] + \
+                [f"{CHANNEL_LABELS[c]}  +${delta[c] * 52 / 1000:,.1f}M" for c in grows]
+        node_col = [COLORS[CHANNEL_LABELS[c]] for c in cuts + grows]
+        fig = go.Figure(go.Sankey(
+            arrangement="snap",
+            node=dict(label=nodes, color=node_col, pad=14, thickness=16, line=dict(color="white", width=2)),
+            link=dict(source=[cuts.index(f) for f in flows["from"]],
+                      target=[len(cuts) + grows.index(t) for t in flows["to"]],
+                      value=flows["weekly_$K"] * 52 / 1000, color="rgba(143,143,143,0.30)",
+                      hovertemplate="%{source.label} → %{target.label}<br>$%{value:,.2f}M a year<extra></extra>")))
+        fig.update_layout(title="Money taken from (left) and given to (right), $M a year")
+        show(fig, 400, "closest")
+    with right:
+        rev_delta = {c: fc["by_channel_accounts"][c] * value_per_account / 1e6 for c in CHANNELS}
+        order = sorted([c for c in CHANNELS if abs(rev_delta[c]) >= 0.05], key=lambda c: -rev_delta[c])
+        fig = go.Figure(go.Waterfall(
+            x=[CHANNEL_LABELS[c] for c in order] + ["Net gain"],
+            y=[rev_delta[c] for c in order] + [gain_rev],
+            measure=["relative"] * len(order) + ["total"],
+            increasing=dict(marker=dict(color=LONG_C)), decreasing=dict(marker=dict(color=BASE_GREY)),
+            totals=dict(marker=dict(color=INK)), connector=dict(line=dict(color=GREY, width=1)),
+            text=[f"{rev_delta[c]:+.1f}" for c in order] + [f"+{gain_rev:.1f}"], textposition="outside",
+            cliponaxis=False, hovertemplate="%{x}: %{y:+$,.2f}M<extra></extra>"))
+        fig.update_layout(title=f"Revenue impact by channel in {next_year} ($M)", yaxis_title="$M", showlegend=False)
+        show(fig, 400, "closest")
+    st.caption("Cuts cost a little revenue (grey); the money earns more where it lands (blue). The net gain is the black bar. "
+               "Freed budget is shared across the growing channels in proportion to how much each one grows.")
+
+    month = wk.week.dt.to_period("M").dt.to_timestamp()
+    mon = wk.groupby(month)[["today_rev", "plan_rev"]].sum()  # $M
+    mon["gain"] = mon.plan_rev - mon.today_rev
+    q = wk.assign(q=wk.week.dt.quarter).groupby("q").apply(
+        lambda d: (d.plan_accounts - d.today_accounts).sum() * value_per_account / 1e6, include_groups=False)
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        fig = go.Figure(go.Bar(x=mon.index, y=mon.gain, marker_color=LONG_C, name="Extra revenue",
+                               hovertemplate="%{x|%b %Y}: +$%{y:,.2f}M<extra></extra>"))
+        fig.update_layout(title=f"Extra revenue each month, {next_year} forecast", yaxis_title="$M per month",
+                          yaxis_tickprefix="$", showlegend=False, bargap=0.25)
+        show(fig, 340, "closest")
+    with c2:
+        fig = go.Figure(go.Scatter(x=mon.index, y=mon.gain.cumsum(), name="Extra revenue, cumulative", fill="tozeroy",
+                                   line=dict(color=LONG_C, width=2), fillcolor="rgba(27,79,143,0.15)",
+                                   hovertemplate="%{x|%b %Y}: +$%{y:,.2f}M<extra></extra>"))
+        fig.update_layout(title="Extra revenue, running total", yaxis_title="$M, cumulative",
+                          yaxis_tickprefix="$", showlegend=False)
+        show(fig, 340)
+    takeaway(f"Expect a slow start: Q1 adds ≈ ${q.iloc[0]:,.1f}M, Q4 ≈ ${q.iloc[-1]:,.1f}M. Ads have a memory and brand "
+             f"consideration moves slowly, so judge the re-mix on the full year, not the first month (cuts to fast channels show at once, brand gains take months).")
+
+    if DETAIL:
+        st.subheader("By channel")
+        tbl = pd.DataFrame({
+            "Channel": LABELS,
+            "Today ($M/yr)": [avg_spend[c] * 52 / 1000 for c in CHANNELS],
+            "Reallocated ($M/yr)": [r_plan[c] * 52 / 1000 for c in CHANNELS],
+            "Change": [r_plan[c] / avg_spend[c] - 1 for c in CHANNELS],
+            f"Accounts in {next_year}": [fc["by_channel_accounts"][c] for c in CHANNELS],
+            f"Revenue in {next_year} ($M)": [rev_delta[c] for c in CHANNELS],
+            "Marginal ROI today": [roi.set_index("key").loc[c, "mROI"] for c in CHANNELS],
+            "Estimate stability": [STABILITY[CHANNEL_LABELS[c]] for c in CHANNELS],
+        }).sort_values("Change", ascending=False)
+        st.dataframe(tbl.style.format({
+            "Today ($M/yr)": "{:,.1f}", "Reallocated ($M/yr)": "{:,.1f}", "Change": "{:+.0%}",
+            f"Accounts in {next_year}": "{:+,.0f}", f"Revenue in {next_year} ($M)": "{:+,.2f}",
+            "Marginal ROI today": "${:.2f}"}), hide_index=True, width="stretch")
+        compare = []
+        for s, mc in SCENARIOS.items():
+            p = scenario_plan(model, weekly_budget, mc, held)
+            f = scenario_forecast(model, tuple(p[c] for c in CHANNELS))
+            g = float((f["weekly"].plan_accounts - f["weekly"].today_accounts).sum())
+            compare.append({"Scenario": f"{s} (±{mc:.0%})",
+                            "Budget moved ($M/yr)": reallocation_flows(avg_spend, p)["weekly_$K"].sum() * 52 / 1000,
+                            f"Extra accounts {next_year}": g, f"Extra revenue {next_year} ($M)": g * value_per_account / 1e6})
+        st.markdown("#### Scenarios side by side")
+        st.dataframe(pd.DataFrame(compare).style.format({
+            "Budget moved ($M/yr)": "{:,.1f}", f"Extra accounts {next_year}": "{:+,.0f}",
+            f"Extra revenue {next_year} ($M)": "{:+,.1f}"}), hide_index=True, width="stretch")
+        st.caption("Bolder moves add less and less: once the best channels start to saturate, each extra dollar moved "
+                   "earns less. The bold scenario also takes channels outside the spend levels seen in the data, "
+                   "so it is the least certain.")
+    else:
+        st.caption("Switch *Detail level* to **Detailed** for the channel table and a side-by-side of the three scenarios.")
+    if ANALYST:
+        st.markdown(f"""
+#### How the forecast is built
+* **Plan:** the optimiser maximises total new accounts (short-term + brand) at a fixed total budget, moving each channel by
+  at most the scenario's limit. *Test first* channels can be held at today's spend.
+* **Calendar:** {next_year} repeats {next_year - 1}'s weekly flighting and campaign timing, scaled to each channel's new budget.
+* **Carry-over:** adstock and brand consideration continue from the last weeks of history, so there is no jump on 1 January.
+* **Outside factors:** interest rate stays at its latest level, competitor promotions as in the last quarter, holidays from the calendar.
+* **Split by channel:** both model stages add up channel by channel, so the net gain splits exactly into one piece per channel.
+* **Revenue:** forecast accounts × ${value_per_account:,} first-year value per account (sidebar). TV assumes an average (3.5-star) ad.
+* **Why year 1 < long run:** brand media builds consideration slowly and real campaigns come in bursts, which saturate more than
+  an even spend. The long-run figure (≈ {ss_gain:,.0f} accounts a year) is the planner's steady-state view.
+""")
+    footer()
+
+
+# ===========================================================================
+# 8. RECOMMENDATIONS & DECISIONS
+# ===========================================================================
+elif chapter == CHAPTERS[8]:
     header("Re-mix, protect the brand, raise the creative bar, and test before the big moves",
            f"Together these add ≈ <b>{uplift_accounts_yr:,.0f} accounts and ${uplift_rev_yr:,.1f}M a year</b> from the re-mix "
            f"alone, plus ≈ {creative_gain_yr:,.0f} accounts if our TV ads move from average to top-scoring.")
@@ -596,9 +762,9 @@ elif chapter == CHAPTERS[7]:
 
 
 # ===========================================================================
-# 8. HOW CONFIDENT ARE WE?
+# 9. HOW CONFIDENT ARE WE?
 # ===========================================================================
-elif chapter == CHAPTERS[8]:
+elif chapter == CHAPTERS[9]:
     ho, n_ho = R["holdout"], R["holdout_weeks"]
     stab = R["stability"]
     agg = stab.groupby("channel").agg(lo=("estimated_ROI", "min"), hi=("estimated_ROI", "max"),
@@ -655,7 +821,7 @@ confounding · collinearity · calibration with experiments · long-term effects
 
 
 # ===========================================================================
-# 9. APPENDIX: METHOD
+# 10. APPENDIX: METHOD
 # ===========================================================================
 else:
     header("Appendix: how the analysis was done",

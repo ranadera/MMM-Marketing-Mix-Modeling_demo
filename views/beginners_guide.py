@@ -29,10 +29,11 @@ tabs = st.tabs([
     "4 · More isn't always better",
     "5 · Two speeds: sales & brand",
     "6 · ROI vs marginal ROI",
-    "7 · How the model learns",
-    "8 · Where MMM fits",
-    "9 · Reading the charts",
-    "10 · Glossary & quiz",
+    "7 · Moving budget & forecasting",
+    "8 · How the model learns",
+    "9 · Where MMM fits",
+    "10 · Reading the charts",
+    "11 · Glossary & quiz",
 ])
 
 
@@ -243,9 +244,74 @@ the next dollar returns little to channels where it returns a lot.
                "That money would work harder in another channel.")
 
 # ---------------------------------------------------------------------------
-# 7. HOW THE MODEL LEARNS
+# 7. MOVING BUDGET & FORECASTING
 # ---------------------------------------------------------------------------
 with tabs[6]:
+    st.header("Moving budget between channels, and forecasting the result")
+    st.markdown("""
+Once we know each channel's response curve, a budget decision becomes simple: **take money from where the next
+dollar returns little, and give it to where the next dollar returns a lot.** The total budget stays the same.
+
+Think of watering two plants. One is already soaked: more water does almost nothing. The other is dry: the same
+water makes a big difference. Moving the watering can is free, and the garden does better.
+
+A **forecast** is then just the model run forwards: we feed it next year's plan (and assumptions for rates,
+holidays and competitors) and it predicts the new accounts, week by week.
+""")
+    st.subheader("Try it: move money from a full channel to one with room")
+    c1, c2 = st.columns([1, 2])
+    def rev(x, m, h):  # a tiny response curve: revenue for weekly spend x
+        return m * x / (x + h)
+
+    max_a, half_a, spend_a = 1200.0, 60.0, 300.0   # channel A: saturated
+    max_b, half_b, spend_b = 1500.0, 250.0, 100.0  # channel B: room to grow
+    with c1:
+        move = st.slider("Move this much per week from A to B ($K)", 0, 150, 60, 10, key="bg_move")
+        lost = rev(spend_a, max_a, half_a) - rev(spend_a - move, max_a, half_a)
+        won = rev(spend_b + move, max_b, half_b) - rev(spend_b, max_b, half_b)
+        st.metric("Revenue lost in channel A", f"−${lost:,.0f}K / week")
+        st.metric("Revenue gained in channel B", f"+${won:,.0f}K / week")
+        st.metric("Net change, same total budget", f"{'+' if won >= lost else '−'}${abs(won - lost):,.0f}K / week", f"{(won - lost) * 52 / 1000:+,.1f}M a year")
+    with c2:
+        xs = np.linspace(0, 450, 200)
+        fig = go.Figure()
+        for name, m_, h_, s0, s1, col in [("Channel A (nearly full)", max_a, half_a, spend_a, spend_a - move, "#8f8f8f"),
+                                          ("Channel B (room to grow)", max_b, half_b, spend_b, spend_b + move, LONG_C)]:
+            fig.add_scatter(x=xs, y=rev(xs, m_, h_), name=name, line=dict(color=col, width=3))
+            fig.add_scatter(x=[s0, s1], y=[rev(s0, m_, h_), rev(s1, m_, h_)], mode="markers+lines", showlegend=False,
+                            line=dict(color=INK, width=1, dash="dot"),
+                            marker=dict(size=[9, 13], color=["white", INK], line=dict(color=INK, width=2)),
+                            hovertemplate="$%{x:,.0f}K → $%{y:,.0f}K revenue<extra></extra>")
+        fig.update_layout(title="Hollow dot = today, solid dot = after the move",
+                          xaxis_title="Weekly spend ($K)", yaxis_title="Weekly revenue ($K)")
+        show(fig, 360, "closest")
+    st.success("**Notice:** the first dollars moved gain the most. Move too much and channel B starts to fill up too, "
+               "so the net gain levels off. That is why the planner limits how far any channel can move.")
+
+    st.subheader("Why the gain arrives slowly")
+    st.markdown("""
+Ads have a memory (tab 3), and brand consideration changes slowly. So if you change the plan on 1 January, the full
+effect does not show up on 2 January. It **builds over the following weeks and months**. A good forecast includes this
+ramp-up, which is why the first-year gain in the *Budget reallocation forecast* chapter is smaller than the long-run gain.
+""")
+    weeks_ = np.arange(0, 53)
+    fast = 1 - 0.5 ** weeks_          # short-term effect: builds in a few weeks
+    slow = 1 - 0.9 ** weeks_          # brand effect: builds over months
+    fig = go.Figure()
+    fig.add_scatter(x=weeks_, y=0.6 * fast + 0.4 * slow, name="Weekly gain from the new plan", line=dict(color=LONG_C, width=3))
+    fig.add_hline(y=1, line_dash="dash", line_color="#8f8f8f", annotation_text="Full long-run gain")
+    fig.update_layout(title="The gain from a re-mix ramps up over the year", xaxis_title="Weeks after the change",
+                      yaxis_title="Share of the full gain", yaxis_tickformat=".0%", yaxis_range=[0, 1.08],
+                      showlegend=False)
+    show(fig, 300)
+    st.info("**A forecast is a planning guide, not a promise.** It assumes the future looks like the past (similar rates, "
+            "competitors and campaign calendar). That is why big moves are confirmed with a test.")
+
+
+# ---------------------------------------------------------------------------
+# 8. HOW THE MODEL LEARNS
+# ---------------------------------------------------------------------------
+with tabs[7]:
     st.header("How the model learns")
     st.markdown("""
 The core technique is **regression**: drawing the line that best fits the data. Here is the idea with one channel.
@@ -282,9 +348,9 @@ equation, the ads only get credit for what happens *beyond* those effects.
 """)
 
 # ---------------------------------------------------------------------------
-# 8. WHERE MMM FITS
+# 9. WHERE MMM FITS
 # ---------------------------------------------------------------------------
-with tabs[7]:
+with tabs[8]:
     st.header("Where MMM fits in the marketing strategy")
     st.markdown("MMM is one tool in the **measurement toolbox**. Each tool answers a different question, and they work "
                 "best when they tell **one story** together.")
@@ -317,9 +383,9 @@ a branch or app. That journey is exactly what MMM is built to measure.
 """)
 
 # ---------------------------------------------------------------------------
-# 9. READING THE CHARTS
+# 10. READING THE CHARTS
 # ---------------------------------------------------------------------------
-with tabs[8]:
+with tabs[9]:
     st.header("How to read the charts in the Executive story")
     guide = [
         ("Stacked area: 'new accounts split into what drove them'",
@@ -349,9 +415,9 @@ with tabs[8]:
             st.write(text)
 
 # ---------------------------------------------------------------------------
-# 10. GLOSSARY & QUIZ
+# 11. GLOSSARY & QUIZ
 # ---------------------------------------------------------------------------
-with tabs[9]:
+with tabs[10]:
     st.header("Glossary")
     st.dataframe(pd.DataFrame([
         ("KPI", "The result we want to explain. Here: new accounts per week."),
@@ -366,6 +432,8 @@ with tabs[9]:
         ("Brand consideration", "% of people who would consider the brand, from a regular survey."),
         ("Control variables", "Non-marketing factors in the model: seasons, rates, holidays, competitors."),
         ("Regression", "The statistical method that finds the best-fitting line through the data."),
+        ("Reallocation", "Moving budget between channels while keeping the total the same."),
+        ("Forecast", "Running the model forwards with a future plan to predict results."),
         ("Hold-out test", "Hide recent weeks, then check the model can predict them."),
         ("Synthetic data", "Made-up data with a known true answer, used to test a method safely."),
     ], columns=["Term", "Meaning"]), hide_index=True, width="stretch")
@@ -383,6 +451,10 @@ with tabs[9]:
          ["Because TV doesn't work", "Because much of their effect arrives months later, through the brand",
           "Because TV is too expensive to measure"], 1,
          "Right. A big part of TV's value comes later, through higher brand consideration."),
+        ("We move budget from a full channel to one with room. Why is the first-year gain smaller than the long-run gain?",
+         ["The model is wrong", "Ads have a memory and brand builds slowly, so the gain ramps up over months",
+          "Because the total budget went down"], 1,
+         "Right. Effects carry over and brand consideration moves slowly, so the full gain takes time to arrive."),
     ]
     score = 0
     for i, (q, options, correct, explain) in enumerate(quiz):
@@ -392,7 +464,7 @@ with tabs[9]:
                 st.success(explain)
                 score += 1
             else:
-                st.warning("Not quite. Have another look at tabs 4 to 7.")
+                st.warning("Not quite. Have another look at tabs 3 to 7.")
     answered = sum(st.session_state.get(f"quiz_{i}") is not None for i in range(len(quiz)))
     if answered == len(quiz):
         st.metric("Your score", f"{score} / {len(quiz)}")
