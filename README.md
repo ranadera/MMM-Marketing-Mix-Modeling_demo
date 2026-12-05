@@ -14,22 +14,31 @@ Bank of Canada policy rate.
 
 ## What the app covers
 
-| Chapter | What it shows |
-|---|---|
-| ★ The 60-second story | Executive summary: 4 numbers, 4 findings, 1 chart, 3 actions |
-| 1. What is MMM? | Adstock (carry-over) and saturation (diminishing returns), with interactive charts |
-| 2. MMM in the marketing strategy | MMM vs brand tracking, creative testing, experiments and attribution; the planning cycle; history |
-| 3. Meet the bank | The KPIs, spend by channel, overlapping campaigns timed to life moments, outside factors |
-| 4. What drives new accounts? | Model fit and a week-by-week split of accounts into base + 8 channels |
-| 5. Brand: the long game | How brand media build consideration, and how consideration turns into accounts (short vs long-term ROI) |
-| 6. Creative: the multiplier | Does the TV pre-test score predict in-market results, and what is a better ad worth? |
-| 7. ROI & marginal ROI | ROI vs mROI per channel, response curves |
-| 8. Budget planner & forecast | What-if sliders, creative quality, a one-click optimiser and a 52-week forecast |
-| 9. Recommendations | The story in five sentences and an action table |
-| 10. Can we trust the model? | Hold-out test, recovery of the known truth, stability across 6 simulated worlds, a checklist for any MMM |
-| 11. Behind the scenes | Method, fitted parameters, limitations, glossary |
+The app has **two separate pages** (switch at the top of the sidebar).
 
-A **"Who is in the room?"** switch in the sidebar (Executive / Marketing / Analyst) changes the depth of detail.
+### 📊 Executive story
+Written for decision-makers. Every chapter opens with a headline that states the insight and a single key takeaway,
+then the chart that proves it. Previous / next buttons let you present it like a deck.
+
+| Chapter | Headline question |
+|---|---|
+| ★ Executive summary | The 4 numbers, 3 learnings and 4 decisions, on one screen |
+| 1. The business question | What is our marketing really buying us? |
+| 2. What drives new accounts | How much comes from our base, and how much from each channel? |
+| 3. Brand: the long game | How much value arrives later, through brand consideration? |
+| 4. Creative: the multiplier | Do pre-test scores predict in-market results, and what is a better ad worth? |
+| 5. Where the next dollar works hardest | ROI vs marginal ROI, response curves |
+| 6. Plan & forecast | What-if sliders, the recommended plan and a 52-week forecast |
+| 7. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
+| 8. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
+| 9. Appendix: method | How the analysis was done, and its limits |
+
+A **Detail level** switch (Executive / Detailed / Analyst) adds tables, extra charts and method notes when needed.
+
+### 🎓 Beginner's guide to MMM
+Ten short lessons in plain language, kept apart from the executive story: MMM in one minute, the building blocks,
+adstock, saturation, brand vs short-term effects, ROI vs marginal ROI (worked example), how the model learns,
+where MMM fits in marketing strategy, how to read each chart, and a glossary with a quick quiz.
 
 ## Quick start
 
@@ -48,7 +57,10 @@ python src/run_pipeline.py
 ## Project structure
 
 ```
-app.py                         Streamlit storytelling app
+app.py                         Streamlit entry point (two pages)
+views/executive_story.py       Page 1: the results, told for decision-makers
+views/beginners_guide.py       Page 2: MMM concepts in simple terms
+src/ui_common.py               Shared colours, chart style and loading of results
 src/generate_data.py           Creates the synthetic weekly data (and the hidden "answer key")
 src/mmm_model.py               The model: adstock, saturation, two-stage regression, ROI, optimiser, forecast
 src/run_pipeline.py            One command: generate data, fit models, run validation, save results
