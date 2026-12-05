@@ -59,7 +59,13 @@ def load_results() -> dict:
         import run_pipeline
         return run_pipeline.run()
     with open(path, "rb") as f:
-        return pickle.load(f)
+        results = pickle.load(f)
+    # A results file saved by an older version (e.g. fewer channels) is rebuilt, not served
+    data = results["main"].data
+    if not set(CHANNELS + ["covid_restrictions", "consumer_confidence"]).issubset(data.columns):
+        import run_pipeline
+        return run_pipeline.run()
+    return results
 
 
 def takeaway(text: str) -> None:

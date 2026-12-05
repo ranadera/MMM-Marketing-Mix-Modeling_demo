@@ -40,7 +40,7 @@ What the data contains (one row per week, 9 years: Jan 2017 - Dec 2025)
 
 How the "true world" works (the model does NOT see this)
 ---------------------------------------------------------
-1. Brand media (TV, OOH, Social, Radio) slowly build brand consideration.
+1. Brand media (TV, Online Video, Sports Sponsorships, OOH, Social, Radio) slowly build brand consideration.
    The effect lasts for months (long adstock).
 2. Higher consideration lifts new accounts every week (a "brand halo").
 3. All channels also have a short-term, direct effect on new accounts.
@@ -247,9 +247,9 @@ def add_controls(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     # Consumer confidence (100 = normal): slow random drift plus the big external shocks
     conf = 100 + np.cumsum(rng.normal(0, 0.6, len(df)))
     conf -= np.linspace(0, conf[-1] - 100, len(df))  # keep the long-run level near 100
-    for date, depth, weeks_to_recover in CONFIDENCE_SHOCKS:
+    for date, depth, recovery_weeks in CONFIDENCE_SHOCKS:
         since = ((df["week"] - pd.Timestamp(date)).dt.days / 7).to_numpy()
-        conf -= np.where(since >= 0, depth * np.exp(-np.clip(since, 0, None) / weeks_to_recover), 0)
+        conf -= np.where(since >= 0, depth * np.exp(-np.clip(since, 0, None) / recovery_weeks), 0)
     df["consumer_confidence"] = conf.round(1)
     return df
 
@@ -268,7 +268,14 @@ EXTERNAL_EVENTS = [
     ("2025-03-04", "US tariffs on Canadian goods", "Trade", "Trade war hits business and consumer confidence"),
     ("2025-06-13", "Israel-Iran war", "Geopolitics", "12-day war; US strikes on 22 June; ceasefire on 24 June"),
 ]
-# (date, drop in consumer confidence, weeks for half the drop to recover) - synthetic sizes
+def events_frame() -> pd.DataFrame:
+    """The major external events as a table (also used directly by the app)."""
+    return pd.DataFrame(EXTERNAL_EVENTS, columns=["date", "event", "type", "detail"]).assign(
+        date=lambda d: pd.to_datetime(d["date"]))
+
+
+# (date, drop in consumer confidence, recovery time in weeks) - synthetic sizes. The drop decays as
+# exp(-weeks / recovery_weeks): after recovery_weeks about 63% of the drop has recovered (half after ~0.7x).
 CONFIDENCE_SHOCKS = [("2020-03-16", 22, 30), ("2022-02-24", 4, 8), ("2022-06-01", 9, 20),
                      ("2025-03-04", 8, 14), ("2025-06-13", 4, 4)]
 
@@ -386,8 +393,10 @@ def brand_tracker(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
 def main() -> None:
     data, truth = build(SEED)
     data.attrs.get("tracker", pd.DataFrame()).to_csv(DATA_DIR / "brand_tracker_monthly.csv", index=False)
-    pd.DataFrame(EXTERNAL_EVENTS, columns=["date", "event", "type", "detail"]).to_csv(
-        DATA_DIR / "external_events.csv", index=False)
+    # write to a temporary file first, then swap it in, so a reader never sees a half-written file
+    tmp = DATA_DIR / "external_events.csv.tmp"
+    events_frame().to_csv(tmp, index=False)
+    tmp.replace(DATA_DIR / "external_events.csv")
     data.to_csv(DATA_DIR / "bank_mmm_weekly.csv", index=False)   # what an analyst would receive
     truth.to_csv(DATA_DIR / "true_parameters.csv", index=False)  # the answer key
     print(f"Saved {len(data)} weeks to {DATA_DIR / 'bank_mmm_weekly.csv'}")

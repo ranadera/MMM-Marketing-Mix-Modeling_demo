@@ -20,7 +20,7 @@ If asked what data is in the model, open **2 Scorecard**: it lists every data so
 > "Over nine years, through COVID, the rate shock and the 2025 tariff and geopolitical shocks, marketing drove
 > about 37% of our new accounts, and every dollar returned about $2.63. If we only count this week's sales, that
 > drops to $2.08: a fifth of marketing's value arrives later, through the brand. And if we re-mix the same
-> $90M budget, we can add about 40,000 accounts, or $18M, a year."
+> $90M budget, we can add about 40,000 accounts a year, worth about $18M in first-year revenue."
 
 **1b. The outside world (chapter 1, 30 seconds)**
 > "Look at spring 2020: accounts fell almost 30% when branches closed. The model measures COVID, rates, consumer
@@ -40,7 +40,7 @@ Hover the diamonds on the timeline to name each event.
 **4. Where to move the money, and what it is worth (chapter 8, about 1 minute)**
 > "Same budget, different mix. We move about $13.5M a year out of Social, Sports Sponsorships, Paid Search, Display
 > and Branch Promotions, where the next dollar returns little, and into TV, Radio & Audio, Out-of-Home and Email.
-> Next year that adds about 30,000 accounts, worth $13.5M in first-year revenue, rising to about $18M a year once
+> Next year that adds about 30,000 accounts, worth $13.5M in first-year revenue, rising to about $18M of first-year value a year once
 > the brand effect has fully built. Expect a slow first quarter:
 > the cuts show at once, the brand gains take months."
 Switch the scenario to *Cautious* and turn on *Keep the test first channels* to show the low-risk version.

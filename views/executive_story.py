@@ -18,6 +18,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 
+from generate_data import events_frame
 from mmm_model import (
     BRAND_CHANNELS, CHANNEL_FAMILY, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
     optimise_budget, plan_outcome, reallocation_flows, response_curves, revenue_impact_forecast,
@@ -38,7 +39,7 @@ weekly_budget = sum(avg_spend.values())
 truth_path = ROOT / "data" / "true_parameters.csv"
 truth = pd.read_csv(truth_path) if truth_path.exists() else None
 tracker = pd.read_csv(ROOT / "data" / "brand_tracker_monthly.csv")  # monthly third-party style brand funnel
-events = pd.read_csv(ROOT / "data" / "external_events.csv", parse_dates=["date"])  # real dates of major events
+events = events_frame()  # real dates of the major external events (from the code, so no file is needed)
 YEARS = f"{df.week.min().year} to {df.week.max().year}"
 N_YEARS = df.week.max().year - df.week.min().year + 1
 covid_lost = float(-model.sales.coefs["covid_restrictions"] * df["covid_restrictions"].sum())
