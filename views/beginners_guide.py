@@ -57,7 +57,7 @@ weather, or the fact that the shop next door closed? **Marketing Mix Modeling (M
 kind of question with data.
 
 It looks at **two to four years of weekly history**: how much was sold, how much was spent on each type of advertising,
-and everything else that was going on (seasons, holidays, prices, competitors). Then it works out how much of the
+and everything else that was going on (seasons, holidays, prices, competitors, weather). Then it works out how much of the
 sales each of those things explains.
 """)
     c1, c2, c3 = st.columns(3)
@@ -85,7 +85,7 @@ with tabs[1]:
 MMM sees each week's sales as a **stack of layers**:
 
 * **Baseline:** what you would sell with no advertising at all (loyal customers, your branches, your reputation).
-* **Seasonality and outside factors:** busy and quiet times of year, holidays, interest rates, competitors.
+* **Seasonality and outside factors:** busy and quiet times of year, holidays, interest rates, competitors, weather.
 * **Marketing:** the extra sales each channel adds on top.
 
 Switch the layers on and off below to see how each one shapes the total. (A made-up example, not the bank's data.)
@@ -430,7 +430,7 @@ with tabs[10]:
         ("ROI", "Money made ÷ money spent, for everything spent so far."),
         ("Marginal ROI (mROI)", "What the next dollar would bring back. Use this for budget moves."),
         ("Brand consideration", "% of people who would consider the brand, from a regular survey."),
-        ("Control variables", "Non-marketing factors in the model: seasons, rates, holidays, competitors."),
+        ("Control variables", "Non-marketing factors in the model: seasons, rates, holidays, competitors, weather."),
         ("Regression", "The statistical method that finds the best-fitting line through the data."),
         ("Reallocation", "Moving budget between channels while keeping the total the same."),
         ("Forecast", "Running the model forwards with a future plan to predict results."),

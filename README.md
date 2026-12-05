@@ -24,20 +24,24 @@ then the chart that proves it. Previous / next buttons let you present it like a
 |---|---|
 | ★ Executive summary | The 4 numbers, 3 learnings and 4 decisions, on one screen |
 | 1. The business question | What is our marketing really buying us? |
-| 2. What drives new accounts | How much comes from our base, and how much from each channel? |
-| 3. Brand: the long game | How much value arrives later, through brand consideration? |
-| 4. Creative: the multiplier | Do pre-test scores predict in-market results, and what is a better ad worth? |
-| 5. Where the next dollar works hardest | ROI vs marginal ROI, response curves |
-| 6. Plan & forecast | What-if sliders, the recommended plan and a 52-week forecast |
-| 7. Budget reallocation forecast | Which channels to cut, where the money goes, and the revenue impact next year |
-| 8. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
-| 9. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
-| 10. Appendix: method | How the analysis was done, and its limits |
+| 2. Business & brand scorecard | Accounts, deposits, revenue, cost per account, the brand funnel, and every data source |
+| 3. What drives new accounts | How much comes from our base, and how much from each channel? |
+| 4. Brand: the long game | How much value arrives later, through brand consideration? |
+| 5. Creative: the multiplier | Do pre-test scores predict in-market results, and what is a better ad worth? |
+| 6. Where the next dollar works hardest | ROI vs marginal ROI, response curves |
+| 7. Plan & forecast | What-if sliders, the recommended plan and a 52-week forecast |
+| 8. Budget reallocation forecast | Which channels to cut, where the money goes, and the revenue impact next year |
+| 9. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
+| 10. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
+| 11. Appendix: method | How the analysis was done, and its limits |
 
 The **Budget reallocation forecast** keeps the total budget fixed and shows: a "from → to" flow of the money moved,
 a waterfall of next year's revenue change by channel, and a monthly forecast of the extra revenue as it builds up.
 Three scenarios (Cautious ±20%, Recommended ±50%, Bold ±80% per channel) and a switch to hold the *test first*
 channels at today's budget. Helpers: `reallocation_flows()` and `revenue_impact_forecast()` in `src/mmm_model.py`.
+
+A **toolbar** at the top of every chapter jumps straight to any chapter; the sidebar list and the previous / next
+buttons still work.
 
 A **Detail level** switch (Executive / Detailed / Analyst) adds tables, extra charts and method notes when needed.
 
@@ -67,12 +71,14 @@ python src/run_pipeline.py
 app.py                         Streamlit entry point (two pages)
 views/executive_story.py       Page 1: the results, told for decision-makers
 views/beginners_guide.py       Page 2: MMM concepts in simple terms
+.streamlit/config.toml         Colour theme (navy sidebar, blue accents)
 src/ui_common.py               Shared colours, chart style and loading of results
 src/generate_data.py           Creates the synthetic weekly data (and the hidden "answer key")
 src/mmm_model.py               The model: adstock, saturation, two-stage regression, ROI, optimiser, forecast
 src/run_pipeline.py            One command: generate data, fit models, run validation, save results
 data/bank_mmm_weekly.csv       The dataset an analyst would receive (209 weeks, 2022 to 2025)
 data/boc_policy_rate_monthly.csv  Bank of Canada policy rate (public data)
+data/brand_tracker_monthly.csv    Monthly brand funnel tracker (synthetic, third-party style)
 data/true_parameters.csv       The true effects used to simulate the data (for checking the model)
 data/model_results.pkl         Saved model results used by the app
 docs/presenter_guide.md        A 6-minute talk track and likely questions
@@ -88,7 +94,11 @@ One row per week, January 2022 to December 2025:
 * **TV creative:** which ad was on air, its style (emotional story or rational product) and its pre-test score (1 to 5 stars)
 * **4 overlapping campaigns:** Tax Season, Spring Mortgage, Back-to-School, Holiday Cashback Card
 * **Controls:** Bank of Canada policy rate, holidays (Canadian and US Thanksgiving, Christmas, New Year),
-  competitor promotion index; trend and seasonality are modelled inside
+  competitor promotion index, weather (`severe_weather_days`: storm, extreme-cold or heavy-rain days that keep
+  people away from branches); trend and seasonality are modelled inside
+* **Business metric:** `new_deposits_m`, opening deposits brought in by the new accounts ($M)
+* **Monthly brand funnel tracker** (`data/brand_tracker_monthly.csv`): aided awareness, consideration and preference
+  from a survey of 1,500 adults a month, like the trackers third-party research firms run
 
 How the synthetic "true world" works: brand media slowly build consideration, consideration lifts accounts,
 every channel also has a short-term effect, and better TV creative works harder per dollar.
@@ -98,7 +108,7 @@ every channel also has a short-term effect, and better TV creative works harder 
 1. **Adstock:** an ad keeps working for a while after it airs (each week keeps a share of last week's effect).
 2. **Saturation:** each extra dollar works a little less hard than the one before (an S-shaped "Hill" curve).
 3. **Brand equation:** brand consideration = base + slow-building effects of TV, Out-of-Home, Social, Radio + competitors.
-4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors
+4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors + weather
    + k × consideration + short-term effects of all 8 channels.
 5. Carry-over and saturation settings are found with a simple **grid search**; the coefficients with
    **least squares**, with media effects forced to be positive.

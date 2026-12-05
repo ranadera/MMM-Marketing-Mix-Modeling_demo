@@ -24,8 +24,14 @@ What the data contains (one row per week, 4 years: Jan 2022 - Dec 2025)
 * 4 campaigns that overlap in time: Tax Season, Spring Mortgage,
   Back-to-School Student Banking, Holiday Cashback Card.
 * Controls (not marketing): seasonality, trend, the Bank of Canada policy rate
-  (public data, see data/boc_policy_rate_monthly.csv), holidays and a
-  competitor promotion index.
+  (public data, see data/boc_policy_rate_monthly.csv), holidays, a
+  competitor promotion index and weather (``severe_weather_days``: days in the
+  week with a winter storm, extreme cold or heavy rain, which keep people away
+  from branches).
+* Business metric: ``new_deposits_m`` = deposits brought in by the new accounts ($M).
+* A separate MONTHLY brand funnel tracker (data/brand_tracker_monthly.csv), the
+  kind a third-party research firm runs: aided awareness, consideration and
+  preference from a survey of 1,500 adults a month.
 
 How the "true world" works (the model does NOT see this)
 ---------------------------------------------------------
@@ -78,6 +84,9 @@ BRAND_PARAMS = {
 BASE_CONSIDERATION = 28.0     # % considering MNB with no brand advertising at all
 ACCOUNTS_PER_POINT = 400      # each extra consideration point = 400 more accounts per week
 SURVEY_NOISE = 0.7            # weekly tracker sampling error (percentage points)
+ACCOUNTS_PER_STORM_DAY = 220  # each severe-weather day keeps about 220 account openings away
+AVG_DEPOSIT = 6500            # average opening deposit per new account ($)
+TRACKER_SAMPLE = 1500         # monthly brand tracker sample size
 
 # 3. TV creatives: one ad "rotation" roughly every 6 months, with a pre-test score
 #    (1 to 5 stars). Emotional, story-led ads tend to score higher than rational,
@@ -186,6 +195,16 @@ def add_controls(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     return df
 
 
+def add_weather(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    """Severe-weather days per week: snowstorms and extreme cold in winter, heavy rain and
+    heat waves in summer (synthetic, shaped like Toronto / US north-east weather)."""
+    woy = df["week"].dt.isocalendar().week.to_numpy().astype(int)
+    winter = np.clip(np.cos(2 * np.pi * (woy - 4) / 52), 0, None)          # peaks late January
+    summer = np.clip(np.cos(2 * np.pi * (woy - 30) / 52), 0, None) * 0.35  # small summer bump
+    df["severe_weather_days"] = np.clip(rng.poisson(0.2 + 2.2 * winter + summer), 0, 7)
+    return df
+
+
 def simulate_brand(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     """Brand consideration = base + slow-building effect of brand media + survey noise."""
     creative_mult = df["tv_creative_score"].to_numpy() / 3.5   # better creative works harder
@@ -233,7 +252,8 @@ def simulate_kpi(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
 PUBLIC_COLS = (["week", "new_accounts", "brand_consideration"] + CHANNELS
                + ["tv_creative", "tv_creative_style", "tv_creative_score"]
                + [c[0] for c in CAMPAIGNS]
-               + ["interest_rate", "holiday_week", "competitor_promo_index"])
+               + ["interest_rate", "holiday_week", "competitor_promo_index", "severe_weather_days",
+                  "new_deposits_m"])
 
 
 def build(seed: int = SEED):
@@ -246,6 +266,12 @@ def build(seed: int = SEED):
     df = add_controls(df, rng)
     df = simulate_brand(df, rng)
     df = simulate_kpi(df, rng)
+    # New data sources use their own random stream, so the original data stays the same
+    extra = np.random.default_rng(seed + 1000)
+    df = add_weather(df, extra)
+    df["new_accounts"] -= ACCOUNTS_PER_STORM_DAY * df["severe_weather_days"]
+    df["new_deposits_m"] = (df["new_accounts"] * AVG_DEPOSIT * extra.lognormal(0, 0.08, len(df)) / 1e6).round(2)
+    df.attrs["tracker"] = brand_tracker(df, extra)
 
     # The hidden "answer key", used only to check the model
     truth = pd.DataFrame({"channel": CHANNELS})
@@ -253,11 +279,33 @@ def build(seed: int = SEED):
     truth["true_brand_per_week"] = [
         ACCOUNTS_PER_POINT * df[f"_true_brand_{c}"].mean() if c in BRAND_PARAMS else 0.0 for c in CHANNELS]
     truth["true_total_per_week"] = truth["true_direct_per_week"] + truth["true_brand_per_week"]
-    return df[PUBLIC_COLS].copy(), truth
+    public = df[PUBLIC_COLS].copy()
+    public.attrs["tracker"] = df.attrs["tracker"]
+    return public, truth
+
+
+def brand_tracker(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    """Monthly brand funnel from a (synthetic) third-party survey of TRACKER_SAMPLE adults.
+
+    Awareness moves with brand media, consideration is the same true level as the weekly
+    tracker, and preference is a share of those considering. Each number carries the
+    sampling error of a survey of that size.
+    """
+    month = df["week"].dt.to_period("M")
+    brand_pts = df[[f"_true_brand_{c}" for c in BRAND_PARAMS]].sum(axis=1)
+    m = pd.DataFrame({"awareness": 62 + 1.6 * brand_pts, "consideration": df["_true_consideration"],
+                      "preference": 0.42 * df["_true_consideration"]}).groupby(month).mean()
+    for col in m:
+        p = m[col] / 100
+        m[col] = (100 * (p + rng.normal(0, 1, len(m)) * np.sqrt(p * (1 - p) / TRACKER_SAMPLE))).round(1)
+    m.insert(0, "month", m.index.astype(str))
+    m["sample_size"] = TRACKER_SAMPLE
+    return m.reset_index(drop=True)
 
 
 def main() -> None:
     data, truth = build(SEED)
+    data.attrs.get("tracker", pd.DataFrame()).to_csv(DATA_DIR / "brand_tracker_monthly.csv", index=False)
     data.to_csv(DATA_DIR / "bank_mmm_weekly.csv", index=False)   # what an analyst would receive
     truth.to_csv(DATA_DIR / "true_parameters.csv", index=False)  # the answer key
     print(f"Saved {len(data)} weeks to {DATA_DIR / 'bank_mmm_weekly.csv'}")

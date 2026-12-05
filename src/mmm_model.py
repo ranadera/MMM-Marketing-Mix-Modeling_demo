@@ -42,7 +42,7 @@ CHANNEL_LABELS = {
 }
 BRAND_CHANNELS = ["tv", "ooh", "social", "radio"]   # channels we allow to build brand consideration
 OUTSIDE_FACTORS = {"interest_rate": "Interest rates", "holiday_week": "Holidays",
-                   "competitor_promo_index": "Competitor promos"}
+                   "competitor_promo_index": "Competitor promos", "severe_weather_days": "Weather"}
 
 # Grids of candidate values we try for each channel (a simple "grid search")
 SHORT_DECAYS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
@@ -354,7 +354,7 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
       flighting), scaled so each channel's average matches `weekly_plan`.
     * TV creative: the chosen pre-test score (default: average).
     * Outside factors: interest rate stays at its latest value, competitors behave
-      like last quarter, holidays follow the calendar.
+      like last quarter, holidays follow the calendar, weather is a typical year.
     * Adstock carries over from the last weeks of history, so there is no jump.
     """
     from generate_data import holiday_flag  # same holiday calendar as the history
@@ -371,6 +371,10 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     fut["interest_rate"] = hist["interest_rate"].iloc[-1]
     fut["competitor_promo_index"] = hist["competitor_promo_index"].iloc[-13:].mean()
     fut["holiday_week"] = holiday_flag(fut["week"])
+    # weather: a typical year (average severe-weather days for that week of the year)
+    woy = lambda w: w.dt.isocalendar().week.astype(int).clip(upper=52)  # noqa: E731
+    typical = hist.groupby(woy(hist["week"]))["severe_weather_days"].mean()
+    fut["severe_weather_days"] = woy(fut["week"]).map(typical).to_numpy()
     both = pd.concat([hist, fut], ignore_index=True)
 
     # media inputs (TV weighted by creative score relative to the HISTORICAL average)

@@ -36,10 +36,12 @@ avg_spend = {ch: df[ch].mean() for ch in CHANNELS}
 weekly_budget = sum(avg_spend.values())
 truth_path = ROOT / "data" / "true_parameters.csv"
 truth = pd.read_csv(truth_path) if truth_path.exists() else None
+tracker = pd.read_csv(ROOT / "data" / "brand_tracker_monthly.csv")  # monthly third-party style brand funnel
 
 CHAPTERS = [
     "Executive summary",
     "The business question",
+    "Business & brand scorecard",
     "What drives new accounts",
     "Brand: the long game",
     "Creative: the multiplier",
@@ -71,6 +73,22 @@ value_per_account = st.sidebar.number_input(
     "Value of one new account ($, first-year revenue)", min_value=50, max_value=2000, step=25, key="value_per_account",
     help="Turns 'new accounts' into dollars. Change it to see how ROI moves.")
 st.sidebar.caption("New to MMM? Open the **Beginner's guide** page at the top of this sidebar.")
+
+# ---------------------------------------------------------------------------
+# Toolbar: jump straight to any chapter from the top of the page
+# ---------------------------------------------------------------------------
+NAV = ["★ Summary", "1 Question", "2 Scorecard", "3 Drivers", "4 Brand", "5 Creative", "6 Next dollar",
+       "7 Plan", "8 Reallocate", "9 Decisions", "10 Confidence", "11 Method"]
+
+
+def _nav() -> None:
+    if st.session_state.get("nav_bar"):
+        st.session_state.chapter = CHAPTERS[NAV.index(st.session_state.nav_bar)]
+
+
+st.session_state.nav_bar = NAV[CHAPTERS.index(chapter)]
+with st.container(key="toolbar"):
+    st.pills("Jump to a chapter", NAV, key="nav_bar", on_change=_nav, label_visibility="collapsed")
 
 # Headline numbers
 roi = model.roi_table(value_per_account)
@@ -292,13 +310,116 @@ choose a bank: tax season, first homes, back-to-school and holiday spending.
 
 
 # ===========================================================================
-# 2. WHAT DRIVES NEW ACCOUNTS
+# 2. BUSINESS & BRAND SCORECARD
 # ===========================================================================
 elif chapter == CHAPTERS[2]:
+    yr = df.assign(year=df.week.dt.year).groupby("year").agg(
+        accounts=("new_accounts", "sum"), deposits=("new_deposits_m", "sum"),
+        storm_days=("severe_weather_days", "sum"), consideration=("brand_consideration", "mean"))
+    yr["spend"] = df.assign(year=df.week.dt.year).groupby("year")[CHANNELS].sum().sum(axis=1) / 1000   # $M
+    yr["mkt_accounts"] = contrib[LABELS].sum(axis=1).groupby(df.week.dt.year).sum()
+    yr["revenue"] = yr.accounts * value_per_account / 1e6
+    yr["cac_blended"] = yr.spend * 1e6 / yr.accounts
+    yr["cac_marketing"] = yr.spend * 1e6 / yr.mkt_accounts
+    tr = tracker.assign(year=tracker.month.str[:4].astype(int)).groupby("year")[["awareness", "consideration", "preference"]].mean()
+    last, prev = yr.index.max(), yr.index.max() - 1
+    L, P = yr.loc[last], yr.loc[prev]
+
+    header(f"{last}: {L.accounts / 1e6:,.2f}M new accounts and ${L.deposits / 1000:,.1f}B in new deposits, "
+           f"for ${L.spend:,.0f}M of media",
+           f"The business numbers and the brand funnel side by side. Media cost <b>${L.cac_blended:,.0f} per new account</b> "
+           f"overall, or ${L.cac_marketing:,.0f} per account that marketing actually drove. Awareness, consideration and "
+           f"preference come from a monthly third-party style survey of {int(tracker.sample_size.iloc[0]):,} adults.")
+
+    k = st.columns(6)
+    k[0].metric(f"New accounts, {last}", f"{L.accounts / 1e6:,.2f}M", f"{L.accounts / P.accounts - 1:+.1%} vs {prev}")
+    k[1].metric("New deposits", f"${L.deposits / 1000:,.1f}B", f"{L.deposits / P.deposits - 1:+.1%}",
+                help="Opening balances brought in by the new accounts")
+    k[2].metric("1st-year revenue", f"${L.revenue:,.0f}M", f"{L.revenue / P.revenue - 1:+.1%}",
+                help=f"New accounts × ${value_per_account:,} (sidebar)")
+    k[3].metric("Media spend", f"${L.spend:,.1f}M", f"{L.spend / P.spend - 1:+.1%}", delta_color="inverse")
+    k[4].metric("Cost / account", f"${L.cac_blended:,.0f}", f"{L.cac_blended / P.cac_blended - 1:+.1%}",
+                delta_color="inverse", help="Media spend ÷ all new accounts (blended acquisition cost)")
+    k[5].metric("Consideration", f"{tr.loc[last, 'consideration']:.1f}%",
+                f"{tr.loc[last, 'consideration'] - tr.loc[prev, 'consideration']:+.1f} pts", help="Monthly tracker, yearly average")
+
+    c1, c2 = st.columns([3, 2], gap="large")
+    with c1:
+        fig = go.Figure()
+        for col, color in [("awareness", PALETTE[0]), ("consideration", LONG_C), ("preference", PALETTE[2])]:
+            fig.add_scatter(x=pd.to_datetime(tracker.month), y=tracker[col], name=col.capitalize(),
+                            line=dict(color=color, width=2), mode="lines")
+        fig.update_layout(title="Brand funnel, monthly tracker (% of adults)", yaxis_ticksuffix="%", yaxis_range=[0, 85])
+        show(fig, 360)
+    with c2:
+        last_q = tracker.tail(3)[["awareness", "consideration", "preference"]].mean()
+        fig = go.Figure(go.Funnel(y=["Aware of us", "Would consider us", "Prefer us"], x=last_q.values,
+                                  texttemplate="%{x:.0f}%", textfont=dict(color="white"),
+                                  marker=dict(color=[PALETTE[0], LONG_C, PALETTE[2]]),
+                                  connector=dict(fillcolor="#e6edf6", line=dict(color="#e6edf6", width=1)),
+                                  hovertemplate="%{y}: %{x:.1f}% of adults<extra></extra>"))
+        fig.update_layout(title=f"Funnel today (last 3 months of {last})")
+        show(fig, 360, "closest")
+    st.caption(f"Of those aware of us, {last_q.consideration / last_q.awareness:.0%} would consider us and "
+               f"{last_q.preference / last_q.consideration:.0%} of those prefer us. The model uses consideration, the middle "
+               "of the funnel, because it is the stage that moves new accounts.")
+
+    st.markdown("#### Scorecard by year")
+    sc = pd.DataFrame({
+        "New accounts": yr.accounts, "New deposits ($B)": yr.deposits / 1000, "First-year revenue ($M)": yr.revenue,
+        "Media spend ($M)": yr.spend, "Cost per new account ($)": yr.cac_blended,
+        "Cost per marketing-driven account ($)": yr.cac_marketing,
+        "Awareness (%)": tr.awareness, "Consideration (%)": tr.consideration, "Preference (%)": tr.preference,
+        "Severe-weather days": yr.storm_days}).T
+    sc.columns = [str(c) for c in sc.columns]
+    fmt = {"New accounts": "{:,.0f}", "New deposits ($B)": "{:,.2f}", "First-year revenue ($M)": "{:,.0f}",
+           "Media spend ($M)": "{:,.1f}", "Cost per new account ($)": "{:,.0f}", "Cost per marketing-driven account ($)": "{:,.0f}",
+           "Awareness (%)": "{:.1f}", "Consideration (%)": "{:.1f}", "Preference (%)": "{:.1f}", "Severe-weather days": "{:,.0f}"}
+    st.dataframe(pd.DataFrame({c: [fmt[i].format(v) for i, v in sc[c].items()] for c in sc.columns}, index=sc.index),
+                 width="stretch")
+
+    st.markdown("#### Data sources behind the model")
+    st.dataframe(pd.DataFrame([
+        ("Media spend, 8 channels", "Media agency / finance", "Weekly", "Model input", "Synthetic"),
+        ("TV creative pre-test scores", "Creative testing vendor", "Per ad", "Creative quality", "Synthetic"),
+        ("New accounts and deposits", "Bank core systems", "Weekly", "Business KPI", "Synthetic"),
+        ("Brand consideration (weekly)", "Always-on brand tracker", "Weekly", "Brand KPI (model stage A)", "Synthetic"),
+        ("Brand funnel: awareness, consideration, preference",
+         f"Third-party research firm, n={int(tracker.sample_size.iloc[0]):,} / month", "Monthly", "Brand health scorecard", "Synthetic"),
+        ("Bank of Canada policy rate", "Bank of Canada", "Monthly", "Outside factor", "Real, public"),
+        ("Holidays (Canada and US)", "Public calendar", "Weekly", "Outside factor", "Real calendar"),
+        ("Competitor sign-up bonus activity", "Competitive intelligence", "Weekly", "Outside factor", "Synthetic"),
+        ("Severe-weather days", "Weather service", "Weekly", "Outside factor", "Synthetic"),
+    ], columns=["Data", "Typical source", "Frequency", "Used for", "In this demo"]), hide_index=True, width="stretch")
+
+    if DETAIL:
+        c1, c2 = st.columns(2, gap="large")
+        with c1:
+            fig = go.Figure(go.Bar(x=df.week, y=df.severe_weather_days, marker_color=PALETTE[6],
+                                   hovertemplate="%{x|%d %b %Y}: %{y} severe-weather days<extra></extra>"))
+            fig.update_layout(title="Outside factor: severe-weather days per week", yaxis_title="Days", showlegend=False)
+            show(fig, 280, "closest")
+        with c2:
+            storm = -model.sales.coefs["severe_weather_days"]
+            st.markdown(f"""
+##### What weather does
+Each severe-weather day (snowstorm, extreme cold, heavy rain) keeps about **{storm:,.0f} account openings** away, mostly
+people who would have walked into a branch. A bad winter week with 4 storm days costs ≈ {4 * storm:,.0f} accounts.
+
+Leaving weather out would make January campaigns look weaker than they are. With weather in the model, marketing
+is not blamed for the snow.
+""")
+    footer()
+
+
+# ===========================================================================
+# 3. WHAT DRIVES NEW ACCOUNTS
+# ===========================================================================
+elif chapter == CHAPTERS[3]:
     top = roi.sort_values("accounts", ascending=False).iloc[0]
     header(f"{1 - media_share:.0%} of accounts come from our base. Marketing adds the other {media_share:.0%}.",
            f"Our brand, branches and the seasons bring in most accounts every week. Marketing adds {media_share:.0%} on top, and "
-           f"<b>{top.channel}</b> is the biggest single driver. Interest rates and competitor bonuses also move the numbers, "
+           f"<b>{top.channel}</b> is the biggest single driver. Interest rates, competitor bonuses and the weather also move the numbers, "
            "so the model separates them out before giving marketing any credit.")
     stack = contrib[["week"] + LABELS].copy()
     stack.insert(1, "Base (no marketing)", contrib["Baseline"] + contrib[list(OUTSIDE_FACTORS.values())].sum(axis=1))
@@ -339,9 +460,9 @@ elif chapter == CHAPTERS[2]:
 
 
 # ===========================================================================
-# 3. BRAND: THE LONG GAME
+# 4. BRAND: THE LONG GAME
 # ===========================================================================
-elif chapter == CHAPTERS[3]:
+elif chapter == CHAPTERS[4]:
     k = model.k_brand
     r_by = roi.set_index("key")
     tv_long_share = r_by.loc["tv", "long_accounts"] / r_by.loc["tv", "accounts"]
@@ -395,9 +516,9 @@ elif chapter == CHAPTERS[3]:
 
 
 # ===========================================================================
-# 4. CREATIVE: THE MULTIPLIER
+# 5. CREATIVE: THE MULTIPLIER
 # ===========================================================================
-elif chapter == CHAPTERS[4]:
+elif chapter == CHAPTERS[5]:
     ct = creative_table()
     corr = np.corrcoef(ct.score, ct.accounts_vs_expected)[0, 1]
     by_style = ct.groupby("style")["accounts_vs_expected"].mean()
@@ -449,9 +570,9 @@ elif chapter == CHAPTERS[4]:
 
 
 # ===========================================================================
-# 5. WHERE THE NEXT DOLLAR WORKS HARDEST
+# 6. WHERE THE NEXT DOLLAR WORKS HARDEST
 # ===========================================================================
-elif chapter == CHAPTERS[5]:
+elif chapter == CHAPTERS[6]:
     by_mroi = roi.sort_values("mROI", ascending=False)
     grow, low = by_mroi.head(3).channel.tolist(), by_mroi.tail(2).channel.tolist()
     header(f"The next dollar works hardest in {', '.join(grow[:-1])} and {grow[-1]}",
@@ -502,9 +623,9 @@ elif chapter == CHAPTERS[5]:
 
 
 # ===========================================================================
-# 6. PLAN & FORECAST
+# 7. PLAN & FORECAST
 # ===========================================================================
-elif chapter == CHAPTERS[6]:
+elif chapter == CHAPTERS[7]:
     header(f"The recommended plan adds ≈ {uplift_accounts_yr:,.0f} accounts a year without spending more",
            "Try any plan here. The optimiser keeps the total budget fixed and moves each channel by at most ±50%, so the "
            "recommendation stays realistic. Creative quality can be changed too.")
@@ -572,9 +693,9 @@ elif chapter == CHAPTERS[6]:
 
 
 # ===========================================================================
-# 7. BUDGET REALLOCATION FORECAST
+# 8. BUDGET REALLOCATION FORECAST
 # ===========================================================================
-elif chapter == CHAPTERS[7]:
+elif chapter == CHAPTERS[8]:
     st.session_state.setdefault("realloc_scenario", "Recommended")
     st.session_state.setdefault("realloc_hold", False)
     c1, c2 = st.columns([3, 2])
@@ -720,7 +841,7 @@ elif chapter == CHAPTERS[7]:
   at most the scenario's limit. *Test first* channels can be held at today's spend.
 * **Calendar:** {next_year} repeats {next_year - 1}'s weekly flighting and campaign timing, scaled to each channel's new budget.
 * **Carry-over:** adstock and brand consideration continue from the last weeks of history, so there is no jump on 1 January.
-* **Outside factors:** interest rate stays at its latest level, competitor promotions as in the last quarter, holidays from the calendar.
+* **Outside factors:** interest rate stays at its latest level, competitor promotions as in the last quarter, holidays from the calendar, weather as in a typical year.
 * **Split by channel:** both model stages add up channel by channel, so the net gain splits exactly into one piece per channel.
 * **Revenue:** forecast accounts × ${value_per_account:,} first-year value per account (sidebar). TV assumes an average (3.5-star) ad.
 * **Why year 1 < long run:** brand media builds consideration slowly and real campaigns come in bursts, which saturate more than
@@ -730,9 +851,9 @@ elif chapter == CHAPTERS[7]:
 
 
 # ===========================================================================
-# 8. RECOMMENDATIONS & DECISIONS
+# 9. RECOMMENDATIONS & DECISIONS
 # ===========================================================================
-elif chapter == CHAPTERS[8]:
+elif chapter == CHAPTERS[9]:
     header("Re-mix, protect the brand, raise the creative bar, and test before the big moves",
            f"Together these add ≈ <b>{uplift_accounts_yr:,.0f} accounts and ${uplift_rev_yr:,.1f}M a year</b> from the re-mix "
            f"alone, plus ≈ {creative_gain_yr:,.0f} accounts if our TV ads move from average to top-scoring.")
@@ -769,9 +890,9 @@ elif chapter == CHAPTERS[8]:
 
 
 # ===========================================================================
-# 9. HOW CONFIDENT ARE WE?
+# 10. HOW CONFIDENT ARE WE?
 # ===========================================================================
-elif chapter == CHAPTERS[9]:
+elif chapter == CHAPTERS[10]:
     ho, n_ho = R["holdout"], R["holdout_weeks"]
     stab = R["stability"]
     agg = stab.groupby("channel").agg(lo=("estimated_ROI", "min"), hi=("estimated_ROI", "max"),
@@ -828,7 +949,7 @@ confounding · collinearity · calibration with experiments · long-term effects
 
 
 # ===========================================================================
-# 10. APPENDIX: METHOD
+# 11. APPENDIX: METHOD
 # ===========================================================================
 else:
     header("Appendix: how the analysis was done",
@@ -836,11 +957,12 @@ else:
            "Simple on purpose, so every number can be traced.")
     st.markdown("""
 1. **Data:** 209 weeks of new accounts, a brand-consideration survey, spend in 8 channels, TV creative scores,
-   4 campaigns, the Bank of Canada policy rate, holidays and competitor activity. All synthetic except the policy rate.
+   4 campaigns, the Bank of Canada policy rate, holidays, competitor activity, severe-weather days, new deposits and a
+   monthly brand funnel tracker. All synthetic except the policy rate and the holiday calendar.
 2. **Media effects:** every channel gets *carry-over* (an ad keeps working for a while) and *diminishing returns*
    (each extra dollar works a little less hard). TV is weighted by creative quality.
 3. **Brand equation:** brand consideration = base + slow-building effects of TV, Out-of-Home, Social and Radio + competitors.
-4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors
+4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors + weather
    + k × consideration + short-term effects of all 8 channels.
 5. **Outputs:** contributions, ROI and marginal ROI, response curves, an optimised budget split and a forecast.
 6. **Checks:** hold-out test, recovery of the known truth, stability across 6 simulated datasets, creative residual check.
