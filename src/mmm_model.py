@@ -332,6 +332,9 @@ def optimise_budget(m: BankMMM, total_weekly_budget: float, max_change: float = 
     for i, ch in enumerate(CHANNELS):
         if ch in hold:
             lo[i] = hi[i] = current[i]
+    if not lo.sum() - 1e-6 <= total_weekly_budget <= hi.sum() + 1e-6:
+        raise ValueError(f"A weekly budget of {total_weekly_budget:,.0f}K cannot be reached with these limits "
+                         f"(possible range {lo.sum():,.0f}K to {hi.sum():,.0f}K).")
 
     def neg_accounts(x):
         return -sum(float(m.weekly_response(ch, x[i], creative_score)) for i, ch in enumerate(CHANNELS))
@@ -339,6 +342,8 @@ def optimise_budget(m: BankMMM, total_weekly_budget: float, max_change: float = 
     x0 = np.clip(current * total_weekly_budget / current.sum(), lo, hi)
     sol = minimize(neg_accounts, x0, bounds=list(zip(lo, hi)), method="SLSQP",
                    constraints=[{"type": "eq", "fun": lambda x: x.sum() - total_weekly_budget}])
+    if not sol.success or abs(sol.x.sum() - total_weekly_budget) > 1e-3 * total_weekly_budget:
+        raise RuntimeError(f"Budget optimiser did not converge: {sol.message}")
     return dict(zip(CHANNELS, sol.x))
 
 
@@ -355,6 +360,8 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     from generate_data import holiday_flag  # same holiday calendar as the history
 
     hist = m.data
+    if not 1 <= weeks <= len(hist):
+        raise ValueError(f"weeks must be between 1 and {len(hist)} (the forecast reuses that much history as its calendar)")
     fut = hist.iloc[-weeks:].copy().reset_index(drop=True)
     fut["week"] = pd.Series(pd.date_range(hist["week"].max() + pd.Timedelta(weeks=1), periods=weeks, freq="W-MON"))
     for ch in CHANNELS:
@@ -388,20 +395,25 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     return pd.DataFrame({"week": fut["week"], "forecast_accounts": pred[-weeks:]})
 
 
-def reallocation_flows(current: dict, plan: dict, min_move: float = 0.5) -> pd.DataFrame:
+def reallocation_flows(current: dict, plan: dict, min_move: float = 1e-6) -> pd.DataFrame:
     """Turn two plans into "take $X from channel A and give it to channel B" moves.
 
     Budget freed from the channels that are cut is shared out across the channels that
-    grow, in proportion to how much each one grows. ($K per week; tiny moves are dropped.)
+    grow, in proportion to how much each one grows ($K per week). With a fixed total
+    budget the cuts and the increases add up to the same amount, so every channel's
+    flows add up to its full change.
     """
     delta = {ch: plan[ch] - current[ch] for ch in CHANNELS}
     cuts = {ch: -d for ch, d in delta.items() if d < -min_move}
     grows = {ch: d for ch, d in delta.items() if d > min_move}
     total_grow = sum(grows.values())
+    total_cut = sum(cuts.values())
     rows = []
     for c, cut in cuts.items():
         for g, grow in grows.items():
-            rows.append({"from": c, "to": g, "weekly_$K": cut * grow / total_grow})
+            # scale so each cut channel gives its full cut and each growing channel gets its full rise
+            rows.append({"from": c, "to": g, "weekly_$K": cut * grow / total_grow if total_cut >= total_grow
+                         else grow * cut / total_cut})
     return pd.DataFrame(rows, columns=["from", "to", "weekly_$K"])
 
 

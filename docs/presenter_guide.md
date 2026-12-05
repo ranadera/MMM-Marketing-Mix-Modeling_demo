@@ -30,8 +30,8 @@ default settings ($450 first-year revenue per account). If you change the inputs
 
 **4. Where to move the money, and what it is worth (chapter 7, about 1 minute)**
 > "Same budget, different mix. We take about $9.6M a year out of Paid Search, Online Display and Branch Promotions,
-> where the next dollar returns little, and put it into TV and Email. Next year that adds about 11,400 accounts, or
-> $5.1M of revenue, rising to about $9.2M a year once the brand effect has fully built. Expect a slow first quarter:
+> where the next dollar returns little, and put it into TV and Email. Next year that adds about 11,400 accounts, worth
+> $5.1M in first-year revenue, rising to about $9.2M a year once the brand effect has fully built. Expect a slow first quarter:
 > the cuts show at once, the brand gains take months."
 Switch the scenario to *Cautious* and turn on *Keep the test first channels* to show the low-risk version.
 

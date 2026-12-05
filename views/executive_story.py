@@ -606,7 +606,7 @@ elif chapter == CHAPTERS[7]:
                - today_out.weekly_accounts.sum()) * 52
 
     header(f"Moving ${moved_m:,.1f}M from {' and '.join(cut_names)} into {' and '.join(grow_names)} "
-           f"adds ≈ ${gain_rev:,.1f}M of revenue in {next_year}",
+           f"wins ≈ ${gain_rev:,.1f}M more revenue from {next_year}'s new accounts",
            f"Same total budget, different mix. The model forecasts <b>{gain_acc:,.0f} extra new accounts</b> in {next_year} "
            f"(≈ {gain_acc / (today_out.weekly_accounts.sum() * 52):+.0%} on accounts driven by marketing). The gain builds through the year, because brand "
            f"effects take months to arrive.")
@@ -615,8 +615,10 @@ elif chapter == CHAPTERS[7]:
               f"{moved_m / annual_budget_m:.0%} of the ${annual_budget_m:,.0f}M budget", delta_color="off", delta_arrow="off")
     k2.metric("Total media budget", f"${annual_budget_m:,.1f}M", "unchanged", delta_color="off", delta_arrow="off")
     k3.metric(f"Extra new accounts in {next_year}", f"+{gain_acc:,.0f}")
-    k4.metric(f"Extra revenue in {next_year}", f"+${gain_rev:,.1f}M",
-              f"≈ ${ss_gain * value_per_account / 1e6:,.1f}M a year once fully built", delta_color="off", delta_arrow="off")
+    k4.metric(f"Extra revenue, {next_year} accounts", f"+${gain_rev:,.1f}M",
+              f"≈ ${ss_gain * value_per_account / 1e6:,.1f}M a year once fully built", delta_color="off", delta_arrow="off",
+              help="First-year value of the extra accounts opened in the year (accounts × value per account). "
+                   "Some of it is booked in the following year, since an account opened in December earns into next year.")
 
     left, right = st.columns(2, gap="large")
     with left:
@@ -637,16 +639,20 @@ elif chapter == CHAPTERS[7]:
         show(fig, 400, "closest")
     with right:
         rev_delta = {c: fc["by_channel_accounts"][c] * value_per_account / 1e6 for c in CHANNELS}
+        # Channels with almost no change are grouped, so every bar still adds up to the net gain
         order = sorted([c for c in CHANNELS if abs(rev_delta[c]) >= 0.05], key=lambda c: -rev_delta[c])
+        small = sum(rev_delta[c] for c in CHANNELS if c not in order)
+        xs = [CHANNEL_LABELS[c] for c in order] + (["Other (little or no change)"] if len(order) < len(CHANNELS) else [])
+        ys = [rev_delta[c] for c in order] + ([small] if len(order) < len(CHANNELS) else [])
         fig = go.Figure(go.Waterfall(
-            x=[CHANNEL_LABELS[c] for c in order] + ["Net gain"],
-            y=[rev_delta[c] for c in order] + [gain_rev],
-            measure=["relative"] * len(order) + ["total"],
+            x=xs + ["Net gain"],
+            y=ys + [gain_rev],
+            measure=["relative"] * len(xs) + ["total"],
             increasing=dict(marker=dict(color=LONG_C)), decreasing=dict(marker=dict(color=BASE_GREY)),
             totals=dict(marker=dict(color=INK)), connector=dict(line=dict(color=GREY, width=1)),
-            text=[f"{rev_delta[c]:+.1f}" for c in order] + [f"+{gain_rev:.1f}"], textposition="outside",
+            text=[f"{v:+.1f}" for v in ys] + [f"{gain_rev:+.1f}"], textposition="outside",
             cliponaxis=False, hovertemplate="%{x}: %{y:+$,.2f}M<extra></extra>"))
-        fig.update_layout(title=f"Revenue impact by channel in {next_year} ($M)", yaxis_title="$M", showlegend=False)
+        fig.update_layout(title=f"Revenue impact by channel, {next_year} accounts ($M)", yaxis_title="$M", showlegend=False)
         show(fig, 400, "closest")
     st.caption("Cuts cost a little revenue (grey); the money earns more where it lands (blue). The net gain is the black bar. "
                "Freed budget is shared across the growing channels in proportion to how much each one grows.")
@@ -654,13 +660,12 @@ elif chapter == CHAPTERS[7]:
     month = wk.week.dt.to_period("M").dt.to_timestamp()
     mon = wk.groupby(month)[["today_rev", "plan_rev"]].sum()  # $M
     mon["gain"] = mon.plan_rev - mon.today_rev
-    q = wk.assign(q=wk.week.dt.quarter).groupby("q").apply(
-        lambda d: (d.plan_accounts - d.today_accounts).sum() * value_per_account / 1e6, include_groups=False)
+    q = (wk.plan_rev - wk.today_rev).groupby(wk.week.dt.quarter).sum()
     c1, c2 = st.columns(2, gap="large")
     with c1:
         fig = go.Figure(go.Bar(x=mon.index, y=mon.gain, marker_color=LONG_C, name="Extra revenue",
                                hovertemplate="%{x|%b %Y}: +$%{y:,.2f}M<extra></extra>"))
-        fig.update_layout(title=f"Extra revenue each month, {next_year} forecast", yaxis_title="$M per month",
+        fig.update_layout(title=f"Extra revenue from accounts won each month, {next_year}", yaxis_title="$M per month",
                           yaxis_tickprefix="$", showlegend=False, bargap=0.25)
         show(fig, 340, "closest")
     with c2:
@@ -670,6 +675,8 @@ elif chapter == CHAPTERS[7]:
         fig.update_layout(title="Extra revenue, running total", yaxis_title="$M, cumulative",
                           yaxis_tickprefix="$", showlegend=False)
         show(fig, 340)
+    st.caption("Revenue is shown in the month the account is opened (its first-year value), the same convention as the "
+               "rest of this review. It is the value won, not the revenue booked in that calendar month.")
     takeaway(f"Expect a slow start: Q1 adds ≈ ${q.iloc[0]:,.1f}M, Q4 ≈ ${q.iloc[-1]:,.1f}M. Ads have a memory and brand "
              f"consideration moves slowly, so judge the re-mix on the full year, not the first month (cuts to fast channels show at once, brand gains take months).")
 
