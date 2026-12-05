@@ -19,6 +19,7 @@ Steps
 7. Save all results to data/model_results.pkl, which the Streamlit app loads
 """
 
+import os
 import pickle
 import sys
 import time
@@ -59,8 +60,11 @@ def run() -> dict:
 
     results = {"main": main, "holdout": holdout, "no_creative": no_creative,
                "holdout_weeks": HOLDOUT_WEEKS, "stability": stability, "lines": lines}
-    with open(DATA_DIR / "model_results.pkl", "wb") as f:
+    # write to a temporary file, then swap it in, so the app never loads a half-written file
+    tmp = DATA_DIR / f"model_results.pkl.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
         pickle.dump(results, f)
+    tmp.replace(DATA_DIR / "model_results.pkl")
     print(f"Done in {time.time() - t0:.0f}s. Saved {DATA_DIR / 'model_results.pkl'}")
     return results
 
