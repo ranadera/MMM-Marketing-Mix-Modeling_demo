@@ -56,6 +56,15 @@ OUTSIDE_FACTORS = {"interest_rate": "Interest rates", "holiday_week": "Holidays"
                    "competitor_promo_index": "Competitor promos", "severe_weather_days": "Weather",
                    "covid_restrictions": "COVID-19 restrictions", "consumer_confidence": "Consumer confidence"}
 
+# Business lines beyond personal banking: KPI column -> (business line, unit, fictional sub-brand)
+BUSINESS_LINES = {
+    "new_accounts": ("Personal Banking", "new accounts", "Maplecrest Personal Banking"),
+    "new_business_accounts": ("Business Banking", "new small-business accounts", "Maplecrest Business"),
+    "new_investing_clients": ("Wealth: Direct Investing", "new investing clients", "Maplecrest Direct Investing"),
+    "new_insurance_policies": ("Insurance", "new policies", "Maplecrest Insurance"),
+}
+LINE_FACTORS = {"market_index": "Stock market"}  # outside factors that matter only to some lines
+
 # Grids of candidate values we try for each channel (a simple "grid search")
 SHORT_DECAYS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
 BRAND_DECAYS = [0.6, 0.7, 0.8, 0.85, 0.9, 0.95]
@@ -195,6 +204,13 @@ class BankMMM:
     sales: Stage            # stage B: new accounts
     use_creative: bool
     metrics: dict
+    kpi: str = "new_accounts"        # which business line's KPI the sales equation explains
+    extra_controls: tuple = ()       # line-specific outside factors (see LINE_FACTORS)
+
+    @property
+    def factors(self) -> dict:
+        """Outside factors in this model: {column: label}."""
+        return {**OUTSIDE_FACTORS, **{c: LINE_FACTORS[c] for c in self.extra_controls}}
 
     # -- helpers ---------------------------------------------------------------
     @property
@@ -236,9 +252,9 @@ class BankMMM:
             out[f"long::{ch}"] = long
             out[CHANNEL_LABELS[ch]] = short + long
             total_media += short + long
-        for col, label in OUTSIDE_FACTORS.items():
+        for col, label in self.factors.items():
             out[label] = (Xs[col] - Xs[col].mean()).to_numpy() * cs[col]
-        outside = out[list(OUTSIDE_FACTORS.values())].sum(axis=1).to_numpy()
+        outside = out[list(self.factors.values())].sum(axis=1).to_numpy()
         out["Baseline"] = self.sales.fitted - total_media - outside
         return out
 
@@ -276,7 +292,7 @@ class BankMMM:
         return pd.DataFrame(rows)
 
 
-def build_inputs(df: pd.DataFrame, use_creative: bool = True):
+def build_inputs(df: pd.DataFrame, use_creative: bool = True, extra_controls=()):
     """Prepare everything the two regressions need."""
     start = df["week"].min()
     spend = media_inputs(df, use_creative)
@@ -284,30 +300,34 @@ def build_inputs(df: pd.DataFrame, use_creative: bool = True):
     cons_smooth = df["brand_consideration"].rolling(5, center=True, min_periods=1).mean().to_numpy()
     brand_controls = pd.DataFrame({"competitor_promo_index": df["competitor_promo_index"].to_numpy()})
     sales_controls = time_features(df["week"], start)
-    for col in OUTSIDE_FACTORS:
+    for col in [*OUTSIDE_FACTORS, *extra_controls]:
         sales_controls[col] = df[col].to_numpy()
     sales_controls["brand_consideration"] = cons_smooth
     return spend, cons_smooth, brand_controls, sales_controls
 
 
-def fit_bank_mmm(df: pd.DataFrame, use_creative: bool = True, fit_rows=None) -> BankMMM:
+def fit_bank_mmm(df: pd.DataFrame, use_creative: bool = True, fit_rows=None,
+                 kpi: str = "new_accounts", extra_controls=()) -> BankMMM:
+    """Fit the two-stage model. `kpi` picks the business line's KPI column (default:
+    new personal accounts); `extra_controls` adds line-specific outside factors."""
     df = df.reset_index(drop=True)
-    spend, cons_smooth, brand_controls, sales_controls = build_inputs(df, use_creative)
+    extra_controls = tuple(extra_controls)
+    spend, cons_smooth, brand_controls, sales_controls = build_inputs(df, use_creative, extra_controls)
     brand = fit_stage(cons_smooth, spend[BRAND_CHANNELS], brand_controls, BRAND_DECAYS, fit_rows=fit_rows)
     # Use the brand model's prediction of consideration (not the raw survey) in the
     # sales model: survey noise would otherwise make the brand effect look smaller
     # than it is ("attenuation bias"), a classic trap with tracking data.
     sales_controls["brand_consideration"] = brand.fitted
-    sales = fit_stage(df["new_accounts"], spend, sales_controls, SHORT_DECAYS,
+    sales = fit_stage(df[kpi], spend, sales_controls, SHORT_DECAYS,
                       positive_controls=["brand_consideration"], fit_rows=fit_rows)
     n = len(df) if fit_rows is None else fit_rows
     metrics = {
-        "sales_fit": error_metrics(df["new_accounts"][:n], sales.fitted[:n]),
+        "sales_fit": error_metrics(df[kpi][:n], sales.fitted[:n]),
         "brand_fit": error_metrics(cons_smooth[:n], brand.fitted[:n]),
     }
     if fit_rows is not None:  # hold-out performance on the weeks the model never saw
-        metrics["sales_test"] = error_metrics(df["new_accounts"][n:], sales.fitted[n:])
-    return BankMMM(df, brand, sales, use_creative, metrics)
+        metrics["sales_test"] = error_metrics(df[kpi][n:], sales.fitted[n:])
+    return BankMMM(df, brand, sales, use_creative, metrics, kpi, extra_controls)
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +412,8 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     fut["covid_restrictions"] = 0.0
     fut["consumer_confidence"] = hist["consumer_confidence"].iloc[-13:].mean()
     fut["holiday_week"] = holiday_flag(fut["week"])
+    if "market_index" in fut:
+        fut["market_index"] = hist["market_index"].iloc[-13:].mean()  # markets stay at last quarter's level
     # weather: a typical year (average severe-weather days for that week of the year)
     woy = lambda w: w.dt.isocalendar().week.astype(int).clip(upper=52)  # noqa: E731
     typical = hist.groupby(woy(hist["week"]))["severe_weather_days"].mean()
@@ -411,7 +433,7 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
 
     # stage B: new accounts
     X = time_features(both["week"], hist["week"].min())
-    for col in OUTSIDE_FACTORS:
+    for col in m.factors:
         X[col] = both[col].to_numpy()
     X["brand_consideration"] = cons
     X = pd.concat([X, _media_matrix(spend, m.sales.media_params)], axis=1)

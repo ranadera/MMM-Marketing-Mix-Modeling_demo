@@ -32,12 +32,20 @@ Hover the diamonds on the timeline to name each event.
 > average on short-term sales, but strong once we count what they do for the brand. If we judged them on
 > short-term sales alone, we'd cut exactly the wrong things."
 
-**3. Creative is a multiplier (chapter 5, about 1 minute)**
+**2b. One brand, many businesses (chapter 5, about 1 minute)**
+> "So far we've counted personal banking only. The same ads and the same brand also win small-business clients,
+> investors and insurance customers. Counted across those lines, every marketing dollar returns about $3.60,
+> not $2.63, and a quarter of TV's value lands outside personal banking. Commercial Banking and Capital Markets
+> are a few large, relationship-led deals a year, so we don't force MMM there: we use a B2B brand tracker,
+> pipeline measures and client reputation surveys instead."
+Line values (first-year revenue per unit) are assumptions to agree with Finance; say so if asked.
+
+**3. Creative is a multiplier (chapter 6, about 1 minute)**
 > "Our pre-test scores are not just a creative opinion: ads that scored higher consistently beat the model's
 > expectations. Moving from an average ad to our best kind of ad is worth about 35,000 accounts a year for the
 > same TV budget. Story-led ads beat rate-and-feature ads."
 
-**4. Where to move the money, and what it is worth (chapter 8, about 1 minute)**
+**4. Where to move the money, and what it is worth (chapter 9, about 1 minute)**
 > "Same budget, different mix. We move about $13.5M a year out of Social, Sports Sponsorships, Paid Search, Display
 > and Branch Promotions, where the next dollar returns little, and into TV, Radio & Audio, Out-of-Home and Email.
 > Next year that adds about 30,000 accounts, worth $13.5M in first-year revenue, rising to about $18M of first-year value a year once
@@ -45,23 +53,29 @@ Hover the diamonds on the timeline to name each event.
 > the cuts show at once, the brand gains take months."
 Switch the scenario to *Cautious* and turn on *Keep the test first channels* to show the low-risk version.
 
-**5. What to do (chapter 9, about 1 minute)**
+**5. What to do (chapter 10, about 1 minute)**
 > "Re-mix, don't cut. Raise the creative bar. Every move has a stability rating: we make the stable moves
 > now, and for the channels flagged *test first* we run a geo experiment before the full move."
 
-**6. Why you can trust it, and where you can't (chapter 10, about 1 minute)**
+**6. Why you can trust it, and where you can't (chapter 11, about 1 minute)**
 > "It predicts weeks it has never seen within half a percent. It finds the true answer for the big channels.
 > And when we re-ran it on six simulated worlds, the small channels moved around a lot. That's exactly where
 > we should test before we bet."
 
 ## Questions you may get, and short answers
 
+**Why not just use Robyn or Meridian?**
+They're the right tools for production. This model is deliberately transparent so every number can be traced, and
+it links media to brand consideration and then to sales, which those tools don't do out of the box. In practice
+I'd run one of them alongside a model like this, calibrate both with lift tests, and trust the answers where they agree
+(see the comparison table in the Method appendix).
+
 **Why synthetic data?**
 Real data is confidential, and synthetic data lets us check the method against a known answer. It is the same
 idea you'd use to evaluate a vendor's model before trusting it.
 
 **Why cut sports sponsorships if they build the brand?**
-Be candid: chapter 10 shows the model *under*-estimates sponsorships (its estimate sits below the true value).
+Be candid: chapter 11 shows the model *under*-estimates sponsorships (its estimate sits below the true value).
 Sponsorships are seasonal, small and slow, which is exactly what MMM measures worst. Treat that cut as
 "test first", and measure sponsorships with brand-lift studies, not MMM alone.
 
@@ -75,7 +89,7 @@ survey (awareness, consideration, preference). In a real project you would add t
 product launches, macro data such as unemployment and housing starts, and search-trend data.
 
 **How would you evaluate an MMM from a vendor or agency?**
-Use the checklist in chapter 10 (*How confident are we?*): out-of-sample accuracy, plausibility, stability, confounding, collinearity,
+Use the checklist in chapter 11 (*How confident are we?*): out-of-sample accuracy, plausibility, stability, confounding, collinearity,
 calibration with experiments, long-term effects and uncertainty ranges. Ask for the hold-out results and for
 how the model behaves when a quarter of data is added.
 

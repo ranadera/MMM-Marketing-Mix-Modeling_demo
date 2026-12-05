@@ -20,7 +20,7 @@ import streamlit as st
 
 from generate_data import events_frame
 from mmm_model import (
-    BRAND_CHANNELS, CHANNEL_FAMILY, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
+    BRAND_CHANNELS, BUSINESS_LINES, CHANNEL_FAMILY, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
     optimise_budget, plan_outcome, reallocation_flows, response_curves, revenue_impact_forecast,
 )
 from ui_common import (
@@ -43,6 +43,22 @@ events = events_frame()  # real dates of the major external events (from the cod
 YEARS = f"{df.week.min().year} to {df.week.max().year}"
 N_YEARS = df.week.max().year - df.week.min().year + 1
 covid_lost = float(-model.sales.coefs["covid_restrictions"] * df["covid_restrictions"].sum())
+
+
+# Business lines beyond personal banking (chapter "One brand, many businesses")
+LINE_VALUE = {"new_business_accounts": 1000, "new_investing_clients": 600, "new_insurance_policies": 250}  # first-year $
+LINE_COLORS = PALETTE[:4]  # personal, business, investing, insurance (fixed order)
+FIT_COLORS = {"Strong fit": LONG_C, "Good fit": "#f59a5b", "Partial fit": "#c9b7a8", "Poor fit": BASE_GREY}
+# (segment, illustrative share of revenue, how well weekly MMM fits, why)
+SEGMENTS = [
+    ("Personal Banking", 0.31, "Strong fit", "Millions of customers, frequent decisions, media-sensitive"),
+    ("Business Banking (small business)", 0.06, "Good fit", "Many small firms; owners decide like consumers"),
+    ("Commercial Banking (mid / large)", 0.08, "Poor fit", "Few large, relationship-led deals; long sales cycles"),
+    ("Wealth: direct investing", 0.05, "Good fit", "Online sign-ups that respond to media and markets"),
+    ("Wealth: private wealth & advisors", 0.24, "Partial fit", "Referral-led; assets follow markets more than ads"),
+    ("Insurance", 0.06, "Good fit", "Many policies, searched and compared online"),
+    ("Capital Markets", 0.20, "Poor fit", "Institutional, deal-by-deal; driven by market cycles"),
+]
 
 
 def add_events(fig: go.Figure, numbered: bool = True) -> go.Figure:
@@ -68,6 +84,7 @@ CHAPTERS = [
     "Business & brand scorecard",
     "What drives new accounts",
     "Brand: the long game",
+    "One brand, many businesses",
     "Creative: the multiplier",
     "Where the next dollar works hardest",
     "Plan & forecast",
@@ -101,8 +118,8 @@ st.sidebar.caption("New to MMM? Open the **Beginner's guide** page at the top of
 # ---------------------------------------------------------------------------
 # Toolbar: jump straight to any chapter from the top of the page
 # ---------------------------------------------------------------------------
-NAV = ["★ Summary", "1 Question", "2 Scorecard", "3 Drivers", "4 Brand", "5 Creative", "6 Next dollar",
-       "7 Plan", "8 Reallocate", "9 Decisions", "10 Confidence", "11 Method"]
+NAV = ["★ Summary", "1 Question", "2 Scorecard", "3 Drivers", "4 Brand", "5 Businesses", "6 Creative",
+       "7 Next dollar", "8 Plan", "9 Reallocate", "10 Decisions", "11 Confidence", "12 Method"]
 
 
 def _nav() -> None:
@@ -225,7 +242,7 @@ def creative_table() -> pd.DataFrame:
 # ===========================================================================
 # EXECUTIVE SUMMARY
 # ===========================================================================
-if chapter == CHAPTERS[0]:
+if chapter == "Executive summary":
     header(f"Marketing drives {media_share:.0%} of new accounts, and the same budget can deliver ${uplift_rev_yr:,.1f}M more a year",
            f"Every $1 of marketing returns <b>${roi_total_all:.2f}</b>, but {long_share:.0%} of that value arrives months later "
            f"through the brand. Short-term reporting misses it, and that is why the budget is not yet in the right place.")
@@ -242,13 +259,15 @@ if chapter == CHAPTERS[0]:
     left, right = st.columns([5, 4], gap="large")
     with left:
         st.markdown(f"""
-#### Three things we learned
+#### Four things we learned
 1. **Brand building pays, just later.** TV, Out-of-Home and Radio look average on this week's sales but are among our
    best investments once their brand effect is counted.
 2. **Creative quality is a multiplier.** Ads that score higher in pre-testing deliver more in market. Moving from an
    average to a top-scoring ad is worth ≈ **{creative_gain_yr:,.0f} accounts a year** on the same TV budget.
 3. **Some channels are full, others have room.** Re-mixing the same budget lifts marketing-driven accounts by
    **{uplift_pct:+.0%}**.
+4. **Marketing works for the whole bank.** The same brand media also win small-business, investing and insurance
+   clients, so judging marketing on personal banking alone undervalues it (see *One brand, many businesses*).
 
 #### The decisions we are asking for
 1. **Approve the budget re-mix** shown on the right for next year's plan.
@@ -265,7 +284,7 @@ if chapter == CHAPTERS[0]:
 # ===========================================================================
 # 1. THE BUSINESS QUESTION
 # ===========================================================================
-elif chapter == CHAPTERS[1]:
+elif chapter == "The business question":
     header("We spend about ${:,.0f}M a year on marketing. What is it really buying us?".format(annual_budget_m),
            "The CMO's question has three parts: what is working, what is our marketing doing for the brand, and how "
            f"should we spend next year? We answer it with {N_YEARS} years of weekly data across {len(CHANNELS)} channels, "
@@ -370,7 +389,7 @@ people choose a bank: tax season, first homes, back-to-school and holiday spendi
 # ===========================================================================
 # 2. BUSINESS & BRAND SCORECARD
 # ===========================================================================
-elif chapter == CHAPTERS[2]:
+elif chapter == "Business & brand scorecard":
     yr = df.assign(year=df.week.dt.year).groupby("year").agg(
         accounts=("new_accounts", "sum"), deposits=("new_deposits_m", "sum"),
         storm_days=("severe_weather_days", "sum"), consideration=("brand_consideration", "mean"))
@@ -477,7 +496,7 @@ is not blamed for the snow.
 # ===========================================================================
 # 3. WHAT DRIVES NEW ACCOUNTS
 # ===========================================================================
-elif chapter == CHAPTERS[3]:
+elif chapter == "What drives new accounts":
     top = roi.sort_values("accounts", ascending=False).iloc[0]
     header(f"{1 - media_share:.0%} of accounts come from our base. Marketing adds the other {media_share:.0%}.",
            f"Our brand, branches and the seasons bring in most accounts every week. Marketing adds {media_share:.0%} on top, and "
@@ -526,7 +545,7 @@ elif chapter == CHAPTERS[3]:
 # ===========================================================================
 # 4. BRAND: THE LONG GAME
 # ===========================================================================
-elif chapter == CHAPTERS[4]:
+elif chapter == "Brand: the long game":
     k = model.k_brand
     r_by = roi.set_index("key")
     tv_long_share = r_by.loc["tv", "long_accounts"] / r_by.loc["tv", "accounts"]
@@ -580,9 +599,134 @@ elif chapter == CHAPTERS[4]:
 
 
 # ===========================================================================
-# 5. CREATIVE: THE MULTIPLIER
+# 5. ONE BRAND, MANY BUSINESSES
 # ===========================================================================
-elif chapter == CHAPTERS[5]:
+elif chapter == "One brand, many businesses":
+    lines = R["lines"]
+    lt_path = ROOT / "data" / "true_parameters_by_line.csv"
+    line_truth = pd.read_csv(lt_path) if lt_path.exists() else None
+    values = {**LINE_VALUE, "new_accounts": value_per_account}
+    rows, by_channel = [], []
+    for kpi, m in lines.items():
+        name, unit, sub_brand = BUSINESS_LINES[kpi]
+        r = m.roi_table(values[kpi])
+        c = m.contributions()
+        units = m.data[kpi]
+        rows.append({"Business line": name, "Sub-brand": sub_brand, "Weekly KPI": unit,
+                     "Per week (last year)": units.iloc[-52:].mean(), "Value per unit ($)": values[kpi],
+                     "Driven by marketing": c[LABELS].sum().sum() / units.sum(),
+                     "Marketing value ($M / yr)": r["revenue_$M"].sum() / N_YEARS,
+                     "Via brand": r["long_accounts"].sum() / r["accounts"].sum(),
+                     "Per consideration point ($M / yr)": m.k_brand * 52 * values[kpi] / 1e6,
+                     "Best next dollar": r.sort_values("mROI").channel.iloc[-1],
+                     "Model fit (R²)": m.metrics["sales_fit"]["r2"]})
+        by_channel.append(r.assign(line=name)[["line", "key", "channel", "ROI", "mROI", "revenue_$M"]])
+    lines_tbl = pd.DataFrame(rows)
+    bc = pd.concat(by_channel)
+    roi_all = bc.groupby("line", sort=False)["revenue_$M"].sum().sum() * 1000 / total_spend_k
+    other_m = lines_tbl["Marketing value ($M / yr)"].iloc[1:].sum()
+    tv = bc[bc.key == "tv"]
+    tv_other = 1 - tv.iloc[0]["revenue_$M"] / tv["revenue_$M"].sum()
+
+    header(f"Counted across every business it serves, marketing returns ${roi_all:.2f} per $1, not ${roi_total_all:.2f}",
+           f"Until now we measured personal banking only. The same ads and the same brand also win small-business clients, "
+           f"investors and insurance customers, worth another <b>${other_m:,.0f}M a year</b>. Brand media gain the most: "
+           f"{tv_other:.0%} of TV's value lands outside personal banking. For Commercial Banking and Capital Markets we "
+           f"use other measures, because weekly MMM does not fit how those clients buy.")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Return per $1, all business lines", f"${roi_all:.2f}", f"${roi_total_all:.2f} personal banking only",
+              delta_color="off")
+    c2.metric("Extra value, other lines", f"${other_m:,.0f}M / yr", delta_color="off",
+              help="Business banking, direct investing and insurance, at the first-year values in the table below")
+    c3.metric("TV value landing outside personal", f"{tv_other:.0%}")
+    c4.metric("1 brand point, whole bank", f"${lines_tbl['Per consideration point ($M / yr)'].sum():,.1f}M / yr",
+              f"${lines_tbl['Per consideration point ($M / yr)'].iloc[0]:,.1f}M personal only", delta_color="off")
+
+    left, right = st.columns([1, 1], gap="large")
+    with left:
+        order = bc.groupby("channel")["ROI"].sum().sort_values().index
+        fig = go.Figure()
+        for i, (name, g) in enumerate(bc.groupby("line", sort=False)):
+            g = g.set_index("channel").loc[order]
+            fig.add_bar(x=g.ROI, y=g.index, orientation="h", name=name, marker_color=LINE_COLORS[i],
+                        hovertemplate="%{y}: $%{x:.2f} per $1<extra>" + name + "</extra>")
+        fig.update_layout(barmode="stack", title="ROI by channel, split by the business line it helps",
+                          xaxis_title="$ returned per $1", xaxis_tickprefix="$", bargap=0.3,
+                          legend=dict(orientation="h", y=-0.18, traceorder="normal"))
+        show(fig, 470, "closest")
+    with right:
+        seg = pd.DataFrame(SEGMENTS, columns=["Segment", "Share", "Fit", "Why"])
+        seg = seg.iloc[::-1]
+        fig = go.Figure(go.Bar(x=seg.Share, y=seg.Segment, orientation="h",
+                               marker_color=[FIT_COLORS[f] for f in seg.Fit],
+                               text=[f"{s:.0%} · {f}" for s, f in zip(seg.Share, seg.Fit)],
+                               textposition="outside", cliponaxis=False, customdata=seg.Why,
+                               hovertemplate="%{y}<br>%{customdata}<extra></extra>"))
+        fig.update_layout(title="Where revenue comes from, and how well weekly MMM fits it",
+                          xaxis_tickformat=".0%", xaxis_range=[0, 0.52], xaxis_title="Share of bank revenue (illustrative)")
+        show(fig, 470, "closest")
+        st.caption("Revenue mix is illustrative, shaped like a large Canadian universal bank. Hover a bar for the reason.")
+
+    st.markdown("#### Where we don't force MMM")
+    st.markdown("""
+MMM needs many customers making frequent, media-sensitive decisions. **Commercial Banking** (mid-size and large companies),
+**private wealth** and **Capital Markets** are the opposite: a few large, relationship-led deals a year, long sales cycles,
+and results that follow interest rates and markets far more than advertising. A weekly regression would find noise, or
+worse, a confident-looking wrong answer. For these businesses brand still matters, so we measure it differently:
+
+| Business | What we measure instead |
+|---|---|
+| Commercial Banking | Brand tracker among business decision-makers; account-based marketing reach in target firms; pipeline and win rates for touched vs untouched accounts |
+| Private wealth & advisors | Referral sources of new households; net new assets with market moves stripped out; awareness among affluent households |
+| Capital Markets | Reputation in institutional client surveys; league-table and share-of-wallet trends; sponsorship and thought-leadership reach |
+""")
+
+    if DETAIL:
+        st.markdown("#### The business lines we model")
+        st.dataframe(lines_tbl.drop(columns=["Model fit (R²)"] if not ANALYST else []).style.format({
+            "Per week (last year)": "{:,.0f}", "Value per unit ($)": "${:,.0f}", "Driven by marketing": "{:.0%}",
+            "Marketing value ($M / yr)": "${:,.1f}M", "Via brand": "{:.0%}", "Per consideration point ($M / yr)": "${:,.2f}M",
+            "Model fit (R²)": "{:.2f}"}), hide_index=True, width="stretch")
+        st.caption(f"Value per unit = first-year revenue: personal account ${value_per_account:,} (sidebar), "
+                   f"small-business account ${LINE_VALUE['new_business_accounts']:,}, investing client "
+                   f"${LINE_VALUE['new_investing_clients']:,}, insurance policy ${LINE_VALUE['new_insurance_policies']:,}. "
+                   "All are assumptions to agree with Finance.")
+        nd = bc.assign(value=bc.mROI).groupby("channel")["value"].sum().sort_values(ascending=False)
+        personal = bc[bc.line == lines_tbl["Business line"].iloc[0]].set_index("channel")["mROI"]
+        nd = pd.DataFrame({"Next $1, personal only": personal.reindex(nd.index), "Next $1, all lines": nd})
+        st.markdown("#### The next dollar looks different when every line counts")
+        nd.index.name = "Channel"
+        st.dataframe(nd.style.format("${:.2f}"), width="stretch", height=35 * (len(nd) + 1) + 3)
+    if ANALYST:
+        with st.expander("For analysts: how the business lines are modelled", expanded=True):
+            st.markdown("""
+* Each line gets the **same two-stage model**: the brand equation is shared (one brand, one tracker), and each line has its
+  own sales equation with its own trend, seasonality, outside factors, media curves and brand coefficient k.
+* **Direct investing** adds a stock-market index as an outside factor: sign-ups rise with markets (and jumped in 2020).
+* Smaller lines have less signal, so their channel-level estimates are noisier. Use them to see the **total halo**,
+  and lean on tests before moving budget for a single small line.
+* Next step: optimise the budget on the **sum of value across lines**, not personal accounts alone.
+""")
+            if line_truth is not None:
+                rec = []
+                for kpi, m in lines.items():
+                    if kpi == "new_accounts" or kpi not in set(line_truth.kpi):
+                        continue
+                    est = m.roi_table(1.0)["accounts"].sum() / len(m.data)
+                    rec.append({"Business line": BUSINESS_LINES[kpi][0], "Estimated units / week from marketing": est,
+                                "True units / week": line_truth.loc[line_truth.kpi == kpi, "true_total_per_week"].sum()})
+                rec = pd.DataFrame(rec).assign(Gap=lambda d: d.iloc[:, 1] / d.iloc[:, 2] - 1)
+                st.dataframe(rec.style.format({rec.columns[1]: "{:,.0f}", rec.columns[2]: "{:,.0f}", "Gap": "{:+.0%}"}),
+                             hide_index=True, width="stretch")
+                st.caption("Recovery check against the hidden answer key: the model credits marketing with somewhat less "
+                           "than the truth for the smaller lines, so these totals are conservative.")
+    footer()
+
+
+# ===========================================================================
+# 6. CREATIVE: THE MULTIPLIER
+# ===========================================================================
+elif chapter == "Creative: the multiplier":
     ct = creative_table()
     corr = np.corrcoef(ct.score, ct.accounts_vs_expected)[0, 1]
     by_style = ct.groupby("style")["accounts_vs_expected"].mean()
@@ -634,9 +778,9 @@ elif chapter == CHAPTERS[5]:
 
 
 # ===========================================================================
-# 6. WHERE THE NEXT DOLLAR WORKS HARDEST
+# 7. WHERE THE NEXT DOLLAR WORKS HARDEST
 # ===========================================================================
-elif chapter == CHAPTERS[6]:
+elif chapter == "Where the next dollar works hardest":
     by_mroi = roi.sort_values("mROI", ascending=False)
     grow, low = by_mroi.head(3).channel.tolist(), by_mroi.tail(2).channel.tolist()
     header(f"The next dollar works hardest in {', '.join(grow[:-1])} and {grow[-1]}",
@@ -690,9 +834,9 @@ elif chapter == CHAPTERS[6]:
 
 
 # ===========================================================================
-# 7. PLAN & FORECAST
+# 8. PLAN & FORECAST
 # ===========================================================================
-elif chapter == CHAPTERS[7]:
+elif chapter == "Plan & forecast":
     header(f"The recommended plan adds ≈ {uplift_accounts_yr:,.0f} accounts a year without spending more",
            "Try any plan here. The optimiser keeps the total budget fixed and moves each channel by at most ±50%, so the "
            "recommendation stays realistic. Creative quality can be changed too.")
@@ -760,9 +904,9 @@ elif chapter == CHAPTERS[7]:
 
 
 # ===========================================================================
-# 8. BUDGET REALLOCATION FORECAST
+# 9. BUDGET REALLOCATION FORECAST
 # ===========================================================================
-elif chapter == CHAPTERS[8]:
+elif chapter == "Budget reallocation forecast":
     st.session_state.setdefault("realloc_scenario", "Recommended")
     st.session_state.setdefault("realloc_hold", False)
     c1, c2 = st.columns([3, 2])
@@ -918,9 +1062,9 @@ elif chapter == CHAPTERS[8]:
 
 
 # ===========================================================================
-# 9. RECOMMENDATIONS & DECISIONS
+# 10. RECOMMENDATIONS & DECISIONS
 # ===========================================================================
-elif chapter == CHAPTERS[9]:
+elif chapter == "Recommendations & decisions":
     header("Re-mix, protect the brand, raise the creative bar, and test before the big moves",
            f"Together these add ≈ <b>{uplift_accounts_yr:,.0f} accounts and ${uplift_rev_yr:,.1f}M a year</b> from the re-mix "
            f"alone, plus ≈ {creative_gain_yr:,.0f} accounts if our TV ads move from average to top-scoring.")
@@ -952,14 +1096,15 @@ elif chapter == CHAPTERS[9]:
 | 3 | Only air TV ads that score 3.5+ stars in pre-testing; brief for story-led creative | Creative / Agency | Pre-test scores vs in-market results |
 | 4 | Geo-test the unstable channels before the full move, and the biggest stable moves soon after | Analytics | Test vs control regions |
 | 5 | Refresh the model every quarter with one command; spend analyst time on insight | Analytics | Report ready the week data lands |
+| 6 | Report marketing value across every business line; use B2B tracking and pipeline measures for Commercial and Capital Markets | CMO / Finance | One scorecard for all lines |
 """)
     footer()
 
 
 # ===========================================================================
-# 10. HOW CONFIDENT ARE WE?
+# 11. HOW CONFIDENT ARE WE?
 # ===========================================================================
-elif chapter == CHAPTERS[10]:
+elif chapter == "How confident are we?":
     ho, n_ho = R["holdout"], R["holdout_weeks"]
     stab = R["stability"]
     agg = stab.groupby("channel").agg(lo=("estimated_ROI", "min"), hi=("estimated_ROI", "max"),
@@ -1019,7 +1164,7 @@ confounding · collinearity · calibration with experiments · long-term effects
 
 
 # ===========================================================================
-# 11. APPENDIX: METHOD
+# 12. APPENDIX: METHOD
 # ===========================================================================
 else:
     header("Appendix: how the analysis was done",
@@ -1035,8 +1180,11 @@ else:
 3. **Brand equation:** brand consideration = base + slow-building effects of the brand channels ({", ".join(CHANNEL_LABELS[c] for c in BRAND_CHANNELS)}) + competitors.
 4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors + weather
    + COVID-19 restrictions + consumer confidence + k × consideration + short-term effects of all {len(CHANNELS)} channels.
-5. **Outputs:** contributions, ROI and marginal ROI, response curves, an optimised budget split and a forecast.
-6. **Checks:** hold-out test, recovery of the known truth, stability across 6 simulated datasets, creative residual check.
+5. **Business lines:** the same model, with the shared brand equation, also explains new small-business accounts,
+   direct-investing clients (with a stock-market index) and insurance policies. Commercial Banking and Capital Markets
+   are measured by other means.
+6. **Outputs:** contributions, ROI and marginal ROI, response curves, an optimised budget split and a forecast.
+7. **Checks:** hold-out test, recovery of the known truth, stability across 6 simulated datasets, creative residual check.
 
 One command (`python src/run_pipeline.py`) refreshes all of it. The concepts are explained step by step on the
 **Beginner's guide** page.
@@ -1052,6 +1200,20 @@ One command (`python src/run_pipeline.py`) refreshes all of it. The concepts are
             "Brand carry-over": model.brand.media_params[c]["decay"] if c in BRAND_CHANNELS else None,
         } for c, p in model.sales.media_params.items()])
         st.dataframe(params, hide_index=True, width="stretch")
+    st.markdown("#### How this compares with open-source MMM tools")
+    st.markdown("""
+| | This demo | Robyn (Meta) | Meridian (Google) | PyMC-Marketing |
+|---|---|---|---|---|
+| Approach | Two-stage regression, grid search | Ridge regression, evolutionary search (Nevergrad) | Bayesian, hierarchical by region | Bayesian |
+| Adstock and saturation | Geometric + Hill | Geometric or Weibull + Hill | Geometric (and others) + Hill | Several options |
+| Brand → sales link | Built in (stage A → stage B) | Not built in | Not built in | Can be custom-built |
+| Uncertainty | Re-runs on simulated data | Many candidate models, pick on fit and plausibility | Credible intervals | Credible intervals |
+| Calibration to lift tests | Manual | Yes | Yes (priors) | Yes (priors) |
+| Best for | Teaching and explaining every step | Production MMM, fast iteration | Production MMM with regional data | Custom Bayesian models |
+
+In production we would run one of these alongside a transparent model like this one, calibrate both with lift tests,
+and trust the answers where they agree.
+""")
     st.markdown("""
 **Limitations:** MMM finds patterns shaped by assumptions, not proof of cause; it is strongest next to experiments.
 Channels that always move together are hard to separate. Effects beyond about a year are only partly captured.

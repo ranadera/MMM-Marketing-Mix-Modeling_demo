@@ -336,11 +336,83 @@ def simulate_kpi(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     return df
 
 
+# ---------------------------------------------------------------------------
+# 5. Other business lines. One brand serves several businesses, so the same media
+#    (and the same brand consideration) also drive their KPIs, with different strengths.
+#    max_effect: most extra units per week a channel could drive for that line
+#    halo: extra units per week for every +1 point of brand consideration
+#    Capital Markets and large Commercial Banking are left out on purpose: a few large,
+#    relationship-driven deals a year are not something weekly media can explain.
+# ---------------------------------------------------------------------------
+BUSINESS_LINES = {
+    "new_business_accounts": dict(
+        base=1800, trend=0.8, halo=40, noise=40, covid=-500, confidence=12, market=0,
+        season=[(150, 2), (120, 37)],  # January and September (new fiscal plans, back to business)
+        effects={"paid_search": 260, "tv": 120, "direct_mail": 120, "social": 90, "branch_promos": 70,
+                 "display": 60, "email": 60, "sponsorships": 50, "online_video": 40, "radio": 30, "ooh": 30}),
+    "new_investing_clients": dict(
+        base=3000, trend=1.5, halo=80, noise=70, covid=600, confidence=0, market=25,
+        season=[(700, 8)],             # RRSP deadline at the start of March
+        effects={"tv": 500, "paid_search": 450, "online_video": 300, "social": 200, "affiliates": 150,
+                 "email": 150, "display": 100, "branch_promos": 80, "sponsorships": 60, "ooh": 60,
+                 "radio": 50, "direct_mail": 40}),
+    "new_insurance_policies": dict(
+        base=2500, trend=0.5, halo=30, noise=60, covid=-800, confidence=0, market=0,
+        season=[(350, 27)],            # summer travel insurance
+        effects={"paid_search": 600, "affiliates": 400, "email": 250, "direct_mail": 200, "tv": 150,
+                 "display": 120, "social": 120, "online_video": 60}),
+}
+# (date, drop in the market index, recovery time in weeks): synthetic, shaped like real markets
+MARKET_SHOCKS = [("2018-10-01", 10, 12), ("2020-02-24", 32, 20), ("2022-01-03", 18, 45), ("2025-03-04", 9, 8)]
+
+
+def add_market_index(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    """Stock market index (100 = average): steady growth plus a random walk and the big sell-offs."""
+    level = 92 + 0.035 * np.arange(len(df)) + np.cumsum(rng.normal(0, 0.8, len(df)))
+    level -= np.linspace(0, level[-1] - (92 + 0.035 * len(df)), len(df))
+    for date, depth, recovery_weeks in MARKET_SHOCKS:
+        since = ((df["week"] - pd.Timestamp(date)).dt.days / 7).to_numpy()
+        level -= np.where(since >= 0, depth * np.exp(-np.clip(since, 0, None) / recovery_weeks), 0)
+    df["market_index"] = level.round(1)
+    return df
+
+
+def simulate_business_lines(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    """Weekly KPI for each other business line. Returns the per-channel answer key."""
+    t = np.arange(len(df))
+    woy = df["week"].dt.isocalendar().week.to_numpy().astype(int)
+    creative_mult = df["tv_creative_score"].to_numpy() / 3.5
+    cons_gap = df["_true_consideration"].to_numpy() - BASE_CONSIDERATION
+    truth = []
+    for kpi, p in BUSINESS_LINES.items():
+        season = sum(a * np.cos(2 * np.pi * (woy - peak) / 52) for a, peak in p["season"])
+        y = (p["base"] + p["trend"] * t + season
+             - 0.15 * p["base"] * df["holiday_week"].to_numpy()
+             + p["covid"] * df["covid_restrictions"].to_numpy()
+             + p["confidence"] * (df["consumer_confidence"].to_numpy() - 100)
+             + p["market"] * (df["market_index"].to_numpy() - 100)
+             + p["halo"] * cons_gap)
+        for ch in CHANNELS:
+            tp = TRUE_PARAMS[ch]
+            spend = df[ch].to_numpy() * (creative_mult if ch == "tv" else 1)
+            effect = p["effects"].get(ch, 0) * hill_saturation(geometric_adstock(spend, tp["decay"]),
+                                                               tp["half_sat"] * tp["mean_spend"], tp["shape"])
+            y = y + effect
+            brand = p["halo"] * df[f"_true_brand_{ch}"].mean() if ch in BRAND_PARAMS else 0.0
+            truth.append({"kpi": kpi, "channel": ch, "true_direct_per_week": effect.mean(),
+                          "true_brand_per_week": brand})
+        df[kpi] = np.round(y + rng.normal(0, p["noise"], len(df))).astype(int)
+    out = pd.DataFrame(truth)
+    out["true_total_per_week"] = out["true_direct_per_week"] + out["true_brand_per_week"]
+    return out
+
+
 PUBLIC_COLS = (["week", "new_accounts", "brand_consideration"] + CHANNELS
                + ["tv_creative", "tv_creative_style", "tv_creative_score"]
                + [c[0] for c in CAMPAIGNS]
                + ["interest_rate", "holiday_week", "competitor_promo_index", "severe_weather_days",
-                  "covid_restrictions", "consumer_confidence", "new_deposits_m"])
+                  "covid_restrictions", "consumer_confidence", "new_deposits_m", "market_index"]
+               + list(BUSINESS_LINES))
 
 
 def build(seed: int = SEED):
@@ -359,6 +431,9 @@ def build(seed: int = SEED):
     df["new_accounts"] -= ACCOUNTS_PER_STORM_DAY * df["severe_weather_days"]
     df["new_deposits_m"] = (df["new_accounts"] * AVG_DEPOSIT * extra.lognormal(0, 0.08, len(df)) / 1e6).round(2)
     df.attrs["tracker"] = brand_tracker(df, extra)
+    lines_rng = np.random.default_rng(seed + 2000)  # business lines: a third, separate stream
+    df = add_market_index(df, lines_rng)
+    line_truth = simulate_business_lines(df, lines_rng)
 
     # The hidden "answer key", used only to check the model
     truth = pd.DataFrame({"channel": CHANNELS})
@@ -368,6 +443,7 @@ def build(seed: int = SEED):
     truth["true_total_per_week"] = truth["true_direct_per_week"] + truth["true_brand_per_week"]
     public = df[PUBLIC_COLS].copy()
     public.attrs["tracker"] = df.attrs["tracker"]
+    public.attrs["line_truth"] = line_truth
     return public, truth
 
 
@@ -399,6 +475,7 @@ def main() -> None:
     tmp.replace(DATA_DIR / "external_events.csv")
     data.to_csv(DATA_DIR / "bank_mmm_weekly.csv", index=False)   # what an analyst would receive
     truth.to_csv(DATA_DIR / "true_parameters.csv", index=False)  # the answer key
+    data.attrs["line_truth"].to_csv(DATA_DIR / "true_parameters_by_line.csv", index=False)
     print(f"Saved {len(data)} weeks to {DATA_DIR / 'bank_mmm_weekly.csv'}")
     print(truth.round(0).to_string(index=False))
 
