@@ -54,7 +54,11 @@ CHANNEL_FAMILY = {
 BRAND_CHANNELS = ["tv", "online_video", "sponsorships", "ooh", "social", "radio"]  # may build brand consideration
 OUTSIDE_FACTORS = {"interest_rate": "Interest rates", "holiday_week": "Holidays",
                    "competitor_promo_index": "Competitor promos", "severe_weather_days": "Weather",
-                   "covid_restrictions": "COVID-19 restrictions", "consumer_confidence": "Consumer confidence"}
+                   "covid_restrictions": "COVID-19 restrictions", "consumer_confidence": "Consumer confidence",
+                   "competitor_media_m": "Competitor advertising"}
+# Our own pricing levers: the sign-up bonus gets a saturation curve like a channel, the rate premium is linear
+PRICE_LEVERS = {"signup_bonus": "Sign-up bonus", "savings_rate_premium": "Savings rate premium"}
+BRAND_CONTROLS = ["competitor_promo_index", "competitor_media_m"]  # rivals' activity also moves consideration
 
 # Business lines beyond personal banking: KPI column -> (business line, unit, fictional sub-brand)
 BUSINESS_LINES = {
@@ -218,6 +222,10 @@ class BankMMM:
         """Extra accounts per week for every +1 point of brand consideration."""
         return float(self.sales.coefs["brand_consideration"])
 
+    def bonus_response(self, bonus) -> np.ndarray:
+        """Extra accounts per week while a sign-up bonus of `bonus` ($) is on offer."""
+        return self.sales.response("signup_bonus", np.asarray(bonus, float))
+
     def creative_factor(self, score: float | None) -> float:
         if not self.use_creative or score is None:
             return 1.0
@@ -255,7 +263,10 @@ class BankMMM:
         for col, label in self.factors.items():
             out[label] = (Xs[col] - Xs[col].mean()).to_numpy() * cs[col]
         outside = out[list(self.factors.values())].sum(axis=1).to_numpy()
-        out["Baseline"] = self.sales.fitted - total_media - outside
+        for col, label in PRICE_LEVERS.items():  # measured against no bonus and no rate premium
+            out[label] = Xs[col].to_numpy() * cs[col]
+        pricing = out[list(PRICE_LEVERS.values())].sum(axis=1).to_numpy()
+        out["Baseline"] = self.sales.fitted - total_media - outside - pricing
         return out
 
     def current_spend(self, weeks: int = 52) -> dict:
@@ -298,9 +309,9 @@ def build_inputs(df: pd.DataFrame, use_creative: bool = True, extra_controls=())
     spend = media_inputs(df, use_creative)
     # Survey trackers are noisy, so we smooth the brand tracker over 5 weeks
     cons_smooth = df["brand_consideration"].rolling(5, center=True, min_periods=1).mean().to_numpy()
-    brand_controls = pd.DataFrame({"competitor_promo_index": df["competitor_promo_index"].to_numpy()})
+    brand_controls = pd.DataFrame({c: df[c].to_numpy() for c in BRAND_CONTROLS})
     sales_controls = time_features(df["week"], start)
-    for col in [*OUTSIDE_FACTORS, *extra_controls]:
+    for col in [*OUTSIDE_FACTORS, *extra_controls, "savings_rate_premium"]:
         sales_controls[col] = df[col].to_numpy()
     sales_controls["brand_consideration"] = cons_smooth
     return spend, cons_smooth, brand_controls, sales_controls
@@ -318,7 +329,9 @@ def fit_bank_mmm(df: pd.DataFrame, use_creative: bool = True, fit_rows=None,
     # sales model: survey noise would otherwise make the brand effect look smaller
     # than it is ("attenuation bias"), a classic trap with tracking data.
     sales_controls["brand_consideration"] = brand.fitted
-    sales = fit_stage(df[kpi], spend, sales_controls, SHORT_DECAYS,
+    # the sign-up bonus is fitted like a channel (carry-over + diminishing returns), in the sales equation only
+    sales_inputs = spend.assign(signup_bonus=df["signup_bonus"].to_numpy(float))
+    sales = fit_stage(df[kpi], sales_inputs, sales_controls, SHORT_DECAYS,
                       positive_controls=["brand_consideration"], fit_rows=fit_rows)
     n = len(df) if fit_rows is None else fit_rows
     metrics = {
@@ -393,7 +406,8 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     * TV creative: the chosen pre-test score (default: average).
     * Outside factors: interest rate stays at its latest value, competitors behave
       like last quarter, holidays follow the calendar, weather is a typical year,
-      no COVID restrictions, consumer confidence stays at last quarter's level.
+      no COVID restrictions, consumer confidence stays at last quarter's level; rivals' advertising,
+      the sign-up bonus and the rate premium repeat last year's pattern.
     * Adstock carries over from the last weeks of history, so there is no jump.
     """
     from generate_data import holiday_flag  # same holiday calendar as the history
@@ -421,19 +435,19 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     both = pd.concat([hist, fut], ignore_index=True)
 
     # media inputs (TV weighted by creative score relative to the HISTORICAL average)
-    spend = both[CHANNELS].astype(float).copy()
+    spend = both[CHANNELS + ["signup_bonus"]].astype(float).copy()
     if m.use_creative:
         spend["tv"] = both["tv"] * both["tv_creative_score"] / hist["tv_creative_score"].mean()
 
     # stage A: brand consideration
     bX = _media_matrix(spend[BRAND_CHANNELS], m.brand.media_params)
     bc = m.brand.coefs
-    cons = bc["intercept"] + bc["competitor_promo_index"] * both["competitor_promo_index"].to_numpy() \
+    cons = bc["intercept"] + both[BRAND_CONTROLS].to_numpy() @ bc[BRAND_CONTROLS].to_numpy() \
         + bX.to_numpy() @ bc[BRAND_CHANNELS].to_numpy()
 
     # stage B: new accounts
     X = time_features(both["week"], hist["week"].min())
-    for col in m.factors:
+    for col in [*m.factors, "savings_rate_premium"]:
         X[col] = both[col].to_numpy()
     X["brand_consideration"] = cons
     X = pd.concat([X, _media_matrix(spend, m.sales.media_params)], axis=1)

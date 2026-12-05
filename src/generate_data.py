@@ -280,6 +280,52 @@ CONFIDENCE_SHOCKS = [("2020-03-16", 22, 30), ("2022-02-24", 4, 8), ("2022-06-01"
                      ("2025-03-04", 8, 14), ("2025-06-13", 4, 4)]
 
 
+# Pricing and competitor advertising (own random stream, seed + 3000)
+BONUS_MAX_ACCOUNTS = 2600   # most extra accounts per week a sign-up bonus could ever add
+BONUS_HALF_SAT = 250        # bonus ($) that gets half of that
+BONUS_SHAPE = 2.0
+BONUS_LEVELS = [100, 150, 200, 250, 300, 350, 400, 500]  # bonus offered in each offer window ($)
+ACCOUNTS_PER_RATE_POINT = 900    # each +1 point of savings-rate premium over the big-bank average
+COMP_MEDIA_MEAN = 6.0            # rivals' combined advertising, $M per week on average
+COMP_MEDIA_ACCOUNTS = -150       # accounts lost per week for each extra $1M of rival advertising
+COMP_MEDIA_POINTS = -0.5         # consideration points lost for each extra $1M of rival advertising
+PRICING_STREAM = 3001           # offset of the random stream used for pricing and competitor data
+
+
+def add_pricing_and_competition(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    """Our 'prices' and our rivals' advertising.
+
+    * signup_bonus: cash bonus ($) for opening a chequing account. Two 6-10 week offers a year, at
+      different times and amounts each year (that variation is what lets a model read the price response).
+    * savings_rate_premium: our savings rate minus the big-bank average (percentage points),
+      reset every few months.
+    * competitor_media_m: rivals' combined advertising ($M per week), with seasonality,
+      their own campaign bursts and a COVID-19 dip.
+    """
+    bonus = np.zeros(len(df))
+    for year_start in range(0, len(df), 52):
+        for half in (0, 26):  # one offer in each half of the year, at a different time every year
+            start = year_start + half + int(rng.integers(0, 18))
+            bonus[start:start + int(rng.integers(6, 11))] = rng.choice(BONUS_LEVELS)
+    df["signup_bonus"] = bonus
+
+    premium = np.zeros(len(df))
+    start = 0
+    while start < len(df):
+        length = int(rng.integers(8, 27))
+        premium[start:start + length] = rng.choice([-0.2, 0.0, 0.1, 0.25, 0.4, 0.5, 0.75])
+        start += length
+    df["savings_rate_premium"] = premium
+
+    woy = df["week"].dt.isocalendar().week.to_numpy().astype(int)
+    comp = COMP_MEDIA_MEAN * (1 + 0.15 * np.cos(2 * np.pi * (woy - 12) / 52) + 0.1 * np.cos(4 * np.pi * (woy - 40) / 52))
+    for s in rng.choice(np.arange(len(df) - 10), size=len(df) // 20, replace=False):
+        comp[s:s + int(rng.integers(4, 11))] += rng.uniform(1.0, 3.0)   # a rival's campaign burst
+    comp *= (1 - 0.35 * df["covid_restrictions"].to_numpy()) * rng.lognormal(0, 0.08, len(df))
+    df["competitor_media_m"] = comp.round(2)
+    return df
+
+
 def add_weather(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     """Severe-weather days per week: snowstorms and extreme cold in winter, heavy rain and
     heat waves in summer (synthetic, shaped like Toronto / US north-east weather)."""
@@ -295,6 +341,7 @@ def simulate_brand(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     creative_mult = df["tv_creative_score"].to_numpy() / 3.5   # better creative works harder
     true_cons = np.full(len(df), BASE_CONSIDERATION)
     true_cons -= 1.5 * (df["competitor_promo_index"].to_numpy() - 0.25)  # rivals steal some attention
+    true_cons += COMP_MEDIA_POINTS * (df["competitor_media_m"].to_numpy() - COMP_MEDIA_MEAN)  # ...and so do their ads
     for ch, p in BRAND_PARAMS.items():
         spend = df[ch].to_numpy() * (creative_mult if ch == "tv" else 1)
         ad = geometric_adstock(spend, p["decay"])
@@ -318,7 +365,11 @@ def simulate_kpi(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
                 - 2500 * df["holiday_week"].to_numpy()
                 - 3000 * df["competitor_promo_index"].to_numpy()
                 - 6000 * df["covid_restrictions"].to_numpy()               # branches closed or quiet
-                + 90 * (df["consumer_confidence"].to_numpy() - 100))       # confident people switch banks
+                + 90 * (df["consumer_confidence"].to_numpy() - 100)        # confident people switch banks
+                + COMP_MEDIA_ACCOUNTS * (df["competitor_media_m"].to_numpy() - COMP_MEDIA_MEAN)
+                + ACCOUNTS_PER_RATE_POINT * df["savings_rate_premium"].to_numpy())
+    df["_true_bonus"] = BONUS_MAX_ACCOUNTS * hill_saturation(df["signup_bonus"].to_numpy(), BONUS_HALF_SAT, BONUS_SHAPE)
+    controls = controls + df["_true_bonus"].to_numpy()
     brand_halo = ACCOUNTS_PER_POINT * (df["_true_consideration"].to_numpy() - BASE_CONSIDERATION)
 
     creative_mult = df["tv_creative_score"].to_numpy() / 3.5
@@ -411,7 +462,8 @@ PUBLIC_COLS = (["week", "new_accounts", "brand_consideration"] + CHANNELS
                + ["tv_creative", "tv_creative_style", "tv_creative_score"]
                + [c[0] for c in CAMPAIGNS]
                + ["interest_rate", "holiday_week", "competitor_promo_index", "severe_weather_days",
-                  "covid_restrictions", "consumer_confidence", "new_deposits_m", "market_index"]
+                  "covid_restrictions", "consumer_confidence", "new_deposits_m", "market_index",
+                  "signup_bonus", "savings_rate_premium", "competitor_media_m"]
                + list(BUSINESS_LINES))
 
 
@@ -423,6 +475,8 @@ def build(seed: int = SEED):
     df = add_spend(df, rng)
     df = add_creatives(df)
     df = add_controls(df, rng)
+    # pricing and competitor advertising use their own stream, so the draws below don't shift
+    df = add_pricing_and_competition(df, np.random.default_rng(seed + PRICING_STREAM))
     df = simulate_brand(df, rng)
     df = simulate_kpi(df, rng)
     # New data sources use their own random stream, so the original data stays the same

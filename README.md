@@ -23,18 +23,19 @@ then the chart that proves it. Previous / next buttons let you present it like a
 | Chapter | Headline question |
 |---|---|
 | ★ Executive summary | The 4 numbers, 4 learnings and 4 decisions, on one screen |
-| 1. The business question | What is our marketing really buying us? Nine-year timeline with the major external events |
+| 1. The business question | What is our marketing really buying us? The questions the review answers, and a nine-year timeline with the major external events |
 | 2. Business & brand scorecard | Accounts, deposits, revenue, cost per account, the brand funnel, and every data source |
 | 3. What drives new accounts | How much comes from our base, and how much from each channel? |
 | 4. Brand: the long game | How much value arrives later, through brand consideration? |
 | 5. One brand, many businesses | Marketing's value across personal banking, business banking, direct investing and insurance; where MMM does not fit (Commercial Banking, Capital Markets) and what to measure instead |
 | 6. Creative: the multiplier | Do pre-test scores predict in-market results, and what is a better ad worth? |
-| 7. Where the next dollar works hardest | ROI vs marginal ROI, response curves |
-| 8. Plan & forecast | What-if sliders, the recommended plan and a 52-week forecast |
-| 9. Budget reallocation forecast | Which channels to cut, where the money goes, and the revenue impact next year |
-| 10. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
-| 11. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
-| 12. Appendix: method | How the analysis was done, and its limits |
+| 7. Price & competition | Should we change the sign-up bonus or savings rate, and by how much? What do rivals' ads cost us (share of voice)? |
+| 8. Where the next dollar works hardest | ROI vs marginal ROI, response curves |
+| 9. Plan & forecast | What-if sliders, the recommended plan and a 52-week forecast |
+| 10. Budget reallocation forecast | Which channels to cut, where the money goes, and the revenue impact next year |
+| 11. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
+| 12. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
+| 13. Appendix: method | How the analysis was done, and its limits |
 
 The **Budget reallocation forecast** keeps the total budget fixed and shows: a "from → to" flow of the money moved,
 a waterfall of next year's revenue change by channel, and a monthly forecast of the extra revenue as it builds up.
@@ -109,6 +110,9 @@ and the 2025 tariff and geopolitical shocks:
 * **COVID-19 and the economy:** `covid_restrictions` (0 to 1, shaped like Canada's lockdown timeline) and
   `consumer_confidence` (100 = normal), which dips with the major external events
 * **Business metric:** `new_deposits_m`, opening deposits brought in by the new accounts ($M)
+* **Pricing and competition:** `signup_bonus` (our cash bonus for a new chequing account, two offers a year at
+  different amounts), `savings_rate_premium` (our savings rate minus the big-bank average, in points) and
+  `competitor_media_m` (rival banks' combined advertising, $M per week, used for share of voice)
 * **Other business lines** (same brand, same media): `new_business_accounts` (Maplecrest Business, small-business
   accounts), `new_investing_clients` (Maplecrest Direct Investing; follows `market_index`, a synthetic stock-market
   index with the 2020 crash and 2022 sell-off) and `new_insurance_policies` (Maplecrest Insurance). Commercial Banking
