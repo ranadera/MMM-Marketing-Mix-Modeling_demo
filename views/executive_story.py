@@ -15,14 +15,15 @@ import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 from mmm_model import (
-    BRAND_CHANNELS, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
+    BRAND_CHANNELS, CHANNEL_FAMILY, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
     optimise_budget, plan_outcome, reallocation_flows, response_curves, revenue_impact_forecast,
 )
 from ui_common import (
-    BANK, BASE_GREY, COLORS, GREY, INK, LABELS, LONG_C, PALETTE, ROOT, SHORT_C,
+    ACCENT_BG, BANK, BASE_GREY, COLORS, FAMILY_COLORS, FAMILY_OF, GREY, INK, LABELS, LONG_C, PALETTE, ROOT, SHORT_C,
     half_life, load_results, show, takeaway,
 )
 
@@ -32,11 +33,33 @@ from ui_common import (
 R = load_results()
 model = R["main"]
 df = model.data
-avg_spend = {ch: df[ch].mean() for ch in CHANNELS}
+avg_spend = model.current_spend()  # "today" = average weekly spend over the last 52 weeks
 weekly_budget = sum(avg_spend.values())
 truth_path = ROOT / "data" / "true_parameters.csv"
 truth = pd.read_csv(truth_path) if truth_path.exists() else None
 tracker = pd.read_csv(ROOT / "data" / "brand_tracker_monthly.csv")  # monthly third-party style brand funnel
+events = pd.read_csv(ROOT / "data" / "external_events.csv", parse_dates=["date"])  # real dates of major events
+YEARS = f"{df.week.min().year} to {df.week.max().year}"
+N_YEARS = df.week.max().year - df.week.min().year + 1
+covid_lost = float(-model.sales.coefs["covid_restrictions"] * df["covid_restrictions"].sum())
+
+
+def add_events(fig: go.Figure, numbered: bool = True) -> go.Figure:
+    """Mark the major external events on a time chart (dotted line + number; hover for the name)."""
+    covid = df.loc[df.covid_restrictions > 0, "week"]
+    if len(covid):
+        fig.add_vrect(x0=covid.min(), x1=covid.max(), fillcolor=ACCENT_BG, opacity=1, layer="below", line_width=0,
+                      annotation_text="COVID-19 restrictions", annotation_position="bottom left",
+                      annotation_font=dict(size=11, color=GREY))
+    for i, e in enumerate(events.itertuples(), start=1):
+        fig.add_vline(x=e.date, line=dict(color=LONG_C, width=1, dash="dot"))
+    fig.add_scatter(x=events.date, y=[1.02] * len(events), yaxis="y2", mode="markers+text" if numbered else "markers",
+                    text=[str(i) for i in range(1, len(events) + 1)], textposition="top center",
+                    marker=dict(color=LONG_C, size=9, symbol="diamond"), showlegend=False,
+                    customdata=events[["event", "detail"]], textfont=dict(size=10, color=LONG_C),
+                    hovertemplate="%{x|%d %b %Y}<br><b>%{customdata[0]}</b><br>%{customdata[1]}<extra></extra>")
+    fig.update_layout(yaxis2=dict(overlaying="y", range=[0, 1.12], visible=False, fixedrange=True))
+    return fig
 
 CHAPTERS = [
     "Executive summary",
@@ -57,7 +80,7 @@ CHAPTERS = [
 # Sidebar
 # ---------------------------------------------------------------------------
 st.sidebar.markdown(f"### 🏦 {BANK}")
-st.sidebar.caption("Marketing Mix Review, 2022 to 2025. Fictional bank, synthetic data.")
+st.sidebar.caption(f"Marketing Mix Review, {df.week.min().year} to {df.week.max().year}. Fictional bank, synthetic data.")
 # Defaults live in session_state (and app.py keeps them alive across page switches)
 for _k, _v in {"chapter": CHAPTERS[0], "level": "Executive", "value_per_account": 450, "tv_score": 3.5}.items():
     st.session_state.setdefault(_k, _v)
@@ -244,18 +267,43 @@ if chapter == CHAPTERS[0]:
 elif chapter == CHAPTERS[1]:
     header("We spend about ${:,.0f}M a year on marketing. What is it really buying us?".format(annual_budget_m),
            "The CMO's question has three parts: what is working, what is our marketing doing for the brand, and how "
-           "should we spend next year? We answer it with four years of weekly data across eight channels.")
+           f"should we spend next year? We answer it with {N_YEARS} years of weekly data across {len(CHANNELS)} channels, "
+           "through COVID-19, the inflation and rate shock, and the 2025 trade and geopolitical shocks.")
     st.markdown(f"""
 **{BANK}** is a *fictional* Toronto-headquartered bank, sized like one of the ten largest retail banks in North America,
-with customers in Canada and the US. It runs eight channels and four big campaigns timed to the moments when people
-choose a bank: tax season, first homes, back-to-school and holiday spending.
+with customers in Canada and the US. It runs {len(CHANNELS)} channels, the mix a large Canadian bank typically buys (from TV and
+sports sponsorships to search, comparison sites and direct mail), and four big campaigns timed to the moments when
+people choose a bank: tax season, first homes, back-to-school and holiday spending.
 """)
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Weeks of data", f"{len(df)}", f"{df.week.min():%b %Y} to {df.week.max():%b %Y}", delta_color="off")
     c2.metric("New accounts per week", f"{df.new_accounts.mean():,.0f}")
     c3.metric("Brand consideration", f"{df.brand_consideration.mean():.0f}%", "weekly survey", delta_color="off")
-    c4.metric("Marketing spend, 4 years", f"${total_spend_k / 1000:,.0f}M")
+    c4.metric(f"Marketing spend, {N_YEARS} years", f"${total_spend_k / 1000:,.0f}M")
 
+    st.markdown("#### Nine years, and the outside world kept moving")
+    yearly = df.set_index("week").new_accounts.rolling(13, center=True, min_periods=4).mean()
+    fig = go.Figure()
+    fig.add_scatter(x=df.week, y=df.new_accounts, name="New accounts (weekly)", line=dict(color=BASE_GREY, width=1))
+    fig.add_scatter(x=yearly.index, y=yearly.values, name="13-week average", line=dict(color=LONG_C, width=2.5))
+    add_events(fig)
+    fig.update_layout(title="New accounts per week, with the major external events (hover a diamond)",
+                      yaxis_title="Accounts per week")
+    show(fig, 400, "closest")
+    ev = events.assign(**{"#": range(1, len(events) + 1), "Date": events.date.dt.strftime("%d %b %Y")})
+    c1, c2 = st.columns([3, 2], gap="large")
+    with c1:
+        st.dataframe(ev[["#", "Date", "event", "type", "detail"]].rename(
+            columns={"event": "Event", "type": "Type", "detail": "What happened"}), hide_index=True, width="stretch")
+    with c2:
+        trough = df.loc[(df.week >= "2020-03-01") & (df.week <= "2020-07-01"), "new_accounts"].min()
+        before = df.loc[(df.week >= "2019-03-01") & (df.week <= "2019-07-01"), "new_accounts"].mean()
+        st.metric("COVID-19: worst week vs the same months of 2019", f"{trough / before - 1:+.0%}",
+                  help="Lowest weekly accounts in spring 2020 vs the spring 2019 average")
+        st.metric("Accounts lost to COVID-19 restrictions (model)", f"≈ {covid_lost / 1000:,.0f}K",
+                  help="Branches closed or quiet from March 2020 to spring 2022. The model measures this separately, "
+                       "so marketing is not blamed for the drop.")
+        st.caption("Event dates are real; the size of each effect in this demo is synthetic.")
     c1, c2 = st.columns(2)
     with c1:
         fig = go.Figure(go.Scatter(x=df.week, y=df.new_accounts, line=dict(color=INK, width=2), name="Accounts"))
@@ -272,16 +320,25 @@ choose a bank: tax season, first homes, back-to-school and holiday spending.
                            marker_color=[COLORS[c] for c in spend_share.index],
                            text=[f"{v:.0%}" for v in spend_share.values], textposition="outside", cliponaxis=False,
                            hovertemplate="%{y}: %{x:.0%} of spend<extra></extra>"))
-    fig.update_layout(title="Where the money goes (share of 4-year spend)", xaxis_tickformat=".0%")
+    fig.update_layout(title=f"Where the money goes (share of {N_YEARS}-year spend; colour = channel family)",
+                      xaxis_tickformat=".0%")
+    show(fig, 420, "closest")
+    shift = df.assign(year=df.week.dt.year).groupby("year")[CHANNELS].sum()
+    shift = shift.T.groupby(lambda c: CHANNEL_FAMILY[c]).sum().T
+    shift = shift.div(shift.sum(axis=1), axis=0)
+    fig = go.Figure([go.Bar(x=shift.index, y=shift[f], name=f, marker_color=FAMILY_COLORS[f],
+                            hovertemplate=f + " %{x}: %{y:.0%}<extra></extra>") for f in FAMILY_COLORS])
+    fig.update_layout(barmode="stack", title="The media mix moved from traditional to digital", yaxis_tickformat=".0%",
+                      bargap=0.25)
     show(fig, 320, "closest")
 
     if DETAIL:
         st.subheader("Campaigns overlap, so we need a model to separate their effects")
         campaigns = {
-            "campaign_tax_season": ("Tax Season: savings & investments", "Search, Email, Branch"),
-            "campaign_spring_mortgage": ("Spring Mortgage: first homes", "TV, Search, Radio"),
-            "campaign_back_to_school": ("Back-to-School: student banking", "Social, Display, Out-of-Home"),
-            "campaign_holiday_cashback": ("Holiday Cashback Card", "TV, Social, Email, Out-of-Home"),
+            "campaign_tax_season": ("Tax Season: savings & investments", "Search, Email, Branch, Affiliates"),
+            "campaign_spring_mortgage": ("Spring Mortgage: first homes", "TV, Search, Radio, Direct Mail"),
+            "campaign_back_to_school": ("Back-to-School: student banking", "Social, Display, Out-of-Home, Online Video"),
+            "campaign_holiday_cashback": ("Holiday Cashback Card", "TV, Social, Email, Out-of-Home, Affiliates, Direct Mail"),
         }
         rows = []
         for col, (name, chans) in campaigns.items():
@@ -380,7 +437,7 @@ elif chapter == CHAPTERS[2]:
 
     st.markdown("#### Data sources behind the model")
     st.dataframe(pd.DataFrame([
-        ("Media spend, 8 channels", "Media agency / finance", "Weekly", "Model input", "Synthetic"),
+        (f"Media spend, {len(CHANNELS)} channels", "Media agency / finance", "Weekly", "Model input", "Synthetic"),
         ("TV creative pre-test scores", "Creative testing vendor", "Per ad", "Creative quality", "Synthetic"),
         ("New accounts and deposits", "Bank core systems", "Weekly", "Business KPI", "Synthetic"),
         ("Brand consideration (weekly)", "Always-on brand tracker", "Weekly", "Brand KPI (model stage A)", "Synthetic"),
@@ -390,6 +447,10 @@ elif chapter == CHAPTERS[2]:
         ("Holidays (Canada and US)", "Public calendar", "Weekly", "Outside factor", "Real calendar"),
         ("Competitor sign-up bonus activity", "Competitive intelligence", "Weekly", "Outside factor", "Synthetic"),
         ("Severe-weather days", "Weather service", "Weekly", "Outside factor", "Synthetic"),
+        ("COVID-19 restrictions (0 to 1)", "Government response tracker", "Weekly", "Outside factor",
+         "Synthetic, shaped like Canada's timeline"),
+        ("Consumer confidence index", "Conference Board / survey firm", "Weekly", "Outside factor", "Synthetic"),
+        ("Major external events", "News, central bank, statistics agency", "Dated", "Timeline markers", "Real dates"),
     ], columns=["Data", "Typical source", "Frequency", "Used for", "In this demo"]), hide_index=True, width="stretch")
 
     if DETAIL:
@@ -421,15 +482,17 @@ elif chapter == CHAPTERS[3]:
            f"Our brand, branches and the seasons bring in most accounts every week. Marketing adds {media_share:.0%} on top, and "
            f"<b>{top.channel}</b> is the biggest single driver. Interest rates, competitor bonuses and the weather also move the numbers, "
            "so the model separates them out before giving marketing any credit.")
-    stack = contrib[["week"] + LABELS].copy()
-    stack.insert(1, "Base (no marketing)", contrib["Baseline"] + contrib[list(OUTSIDE_FACTORS.values())].sum(axis=1))
-    order = ["Base (no marketing)"] + LABELS
+    stack = contrib[LABELS].T.groupby(FAMILY_OF).sum().T
+    stack.insert(0, "Base (no marketing)", contrib["Baseline"] + contrib[list(OUTSIDE_FACTORS.values())].sum(axis=1))
+    stack.insert(0, "week", contrib["week"])
+    order = ["Base (no marketing)"] + list(FAMILY_COLORS)
     long_c = stack.melt(id_vars="week", value_vars=order, var_name="Driver", value_name="accounts")
     fig = px.area(long_c, x="week", y="accounts", color="Driver",
-                  color_discrete_map={**COLORS, "Base (no marketing)": BASE_GREY},
+                  color_discrete_map={**FAMILY_COLORS, "Base (no marketing)": BASE_GREY},
                   category_orders={"Driver": order}, labels={"accounts": "Accounts per week", "week": ""})
     fig.update_traces(line=dict(width=0.5))
-    fig.update_layout(title="New accounts each week, split into what drove them")
+    add_events(fig)
+    fig.update_layout(title="New accounts each week, split into what drove them (marketing grouped by channel family)")
     show(fig, 430)
 
     c1, c2 = st.columns([3, 2])
@@ -439,8 +502,8 @@ elif chapter == CHAPTERS[3]:
                                marker_color=[COLORS[c] for c in totals.channel],
                                text=[f"{v / 1000:,.0f}K" for v in totals.accounts], textposition="outside",
                                cliponaxis=False, hovertemplate="%{y}: %{x:,.0f} accounts<extra></extra>"))
-        fig.update_layout(title="Accounts brought by each channel, 4 years (short + long-term)")
-        show(fig, 340, "closest")
+        fig.update_layout(title=f"Accounts brought by each channel, {N_YEARS} years (short + long-term)")
+        show(fig, 460, "closest")
     with c2:
         eff = contrib[list(OUTSIDE_FACTORS.values())]
         fig = go.Figure(go.Bar(x=eff.max() - eff.min(), y=eff.columns, orientation="h", marker_color=GREY,
@@ -558,11 +621,11 @@ elif chapter == CHAPTERS[5]:
                     "accounts we opened than a model *ignoring* creative expected.")
     if ANALYST:
         with st.expander("For analysts: method and caveats", expanded=True):
-            st.markdown("""
+            st.markdown(f"""
 * TV enters both equations as *quality-weighted* spend: spend × (score ÷ average score).
 * The chart is a **residual check** on the plain-spend model: if creative did not matter, its errors would not line up
   with the pre-test score. The same pattern shows in the brand tracker.
-* With 8 ads this is strong direction, not proof: each ad ran in a different season and at a different weight.
+* With {len(ct)} ads this is strong direction, not proof: each ad ran in a different season and at a different weight.
 """)
             st.dataframe(ct.rename(columns={"tv_creative": "Creative", "tv_spend_k": "TV spend ($K)"}).round(2),
                          hide_index=True, width="stretch")
@@ -577,18 +640,20 @@ elif chapter == CHAPTERS[6]:
     grow, low = by_mroi.head(3).channel.tolist(), by_mroi.tail(2).channel.tolist()
     header(f"The next dollar works hardest in {', '.join(grow[:-1])} and {grow[-1]}",
            f"Past ROI tells us what worked; <b>marginal ROI</b> tells us where the <i>next</i> dollar should go. "
-           f"{' and '.join(low)} are close to saturation: extra money there returns the least.")
+           f"Extra money returns the least in {' and '.join(low)}, either because they are close to saturation or "
+           "because they are weak at driving accounts.")
     melted = roi.melt(id_vars="channel", value_vars=["ROI", "mROI"], var_name="Measure", value_name="value")
     melted["Measure"] = melted["Measure"].map({"ROI": "ROI: return on every $ spent so far",
                                                "mROI": "Marginal ROI: return on the next $"})
     order = by_mroi.channel.tolist()
-    fig = px.bar(melted, x="channel", y="value", color="Measure", barmode="group", category_orders={"channel": order},
+    fig = px.bar(melted, y="channel", x="value", color="Measure", barmode="group", orientation="h",
+                 category_orders={"channel": order},
                  color_discrete_map={"ROI: return on every $ spent so far": BASE_GREY,
                                      "Marginal ROI: return on the next $": LONG_C},
                  labels={"value": "$ returned per $1", "channel": ""})
-    fig.add_hline(y=1, line_dash="dash", line_color=GREY, annotation_text="Break-even")
-    fig.update_layout(title="Channels ranked by the return on the next dollar")
-    show(fig, 400, "closest")
+    fig.add_vline(x=1, line_dash="dash", line_color=GREY, annotation_text="Break-even", annotation_position="bottom right")
+    fig.update_layout(title="Channels ranked by the return on the next dollar", bargap=0.25)
+    show(fig, 560, "closest")
 
     if DETAIL:
         table = roi[["channel", "spend_$M", "accounts", "cost_per_account_$", "revenue_$M", "ROI_short", "ROI", "mROI"]]
@@ -602,21 +667,22 @@ elif chapter == CHAPTERS[6]:
         st.subheader("Response curves: where each channel sits on its curve")
         st.caption("The dot is today's average weekly spend. Steep at the dot = room to grow. Flat = close to saturation.")
         curves = response_curves(model, value_per_account)
-        pick = st.multiselect("Channels", LABELS, default=LABELS)
-        fig = go.Figure()
-        for ch in CHANNELS:
+        fig = make_subplots(rows=3, cols=4, subplot_titles=LABELS, horizontal_spacing=0.05, vertical_spacing=0.12)
+        for i, ch in enumerate(CHANNELS):
             name = CHANNEL_LABELS[ch]
-            if name not in pick:
-                continue
+            r, c = divmod(i, 4)
             cdf = curves[curves.channel == name]
-            fig.add_scatter(x=cdf["weekly_spend_$K"], y=cdf["weekly_revenue_$K"], name=name,
-                            line=dict(color=COLORS[name], width=2), legendgroup=name)
+            fig.add_scatter(x=cdf["weekly_spend_$K"], y=cdf["weekly_revenue_$K"], name=name, row=r + 1, col=c + 1,
+                            line=dict(color=COLORS[name], width=2), showlegend=False,
+                            hovertemplate="$%{x:,.0f}K a week → $%{y:,.0f}K revenue<extra>" + name + "</extra>")
             cur = avg_spend[ch]
             fig.add_scatter(x=[cur], y=model.weekly_response(ch, [cur]) * value_per_account / 1000, mode="markers",
-                            marker=dict(color=COLORS[name], size=11, line=dict(color="white", width=2)),
-                            showlegend=False, legendgroup=name, name=f"{name} today")
-        fig.update_layout(xaxis_title="Weekly spend ($K)", yaxis_title="Weekly revenue ($K), short + long-term")
-        show(fig, 440, "closest")
+                            row=r + 1, col=c + 1, showlegend=False, name=f"{name} today",
+                            marker=dict(color=INK, size=9, line=dict(color="white", width=2)),
+                            hovertemplate="Today: $%{x:,.0f}K a week<extra></extra>")
+        fig.update_annotations(font_size=12)
+        fig.update_layout(title="Weekly revenue ($K) against weekly spend ($K); each panel has its own scale")
+        show(fig, 640, "closest")
     else:
         st.caption("Switch *Detail level* to **Detailed** for the full ROI table and the response curves.")
     footer()
@@ -669,7 +735,7 @@ elif chapter == CHAPTERS[7]:
         st.caption("Long-run averages, once brand consideration has adjusted to the plan. 'Today' = current spend with an "
                    "average (3.5-star) TV ad.")
 
-        comp = pd.DataFrame({"Channel": LABELS * 2, "Plan": ["Today"] * 8 + ["Your plan"] * 8,
+        comp = pd.DataFrame({"Channel": LABELS * 2, "Plan": ["Today"] * len(LABELS) + ["Your plan"] * len(LABELS),
                              "Weekly spend ($K)": [avg_spend[c] for c in CHANNELS] + [plan[c] for c in CHANNELS]})
         fig = px.bar(comp, x="Channel", y="Weekly spend ($K)", color="Plan", barmode="group",
                      color_discrete_map={"Today": BASE_GREY, "Your plan": LONG_C})
@@ -775,7 +841,7 @@ elif chapter == CHAPTERS[8]:
             cliponaxis=False, hovertemplate="%{x}: %{y:+$,.2f}M<extra></extra>"))
         fig.update_layout(title=f"Revenue impact by channel, {next_year} accounts ($M)", yaxis_title="$M", showlegend=False)
         show(fig, 400, "closest")
-    st.caption("Cuts cost a little revenue (grey); the money earns more where it lands (blue). The net gain is the black bar. "
+    st.caption("Cuts cost a little revenue (grey); the money earns more where it lands (orange). The net gain is the black bar. "
                "Freed budget is shared across the growing channels in proportion to how much each one grows.")
 
     month = wk.week.dt.to_period("M").dt.to_timestamp()
@@ -791,7 +857,7 @@ elif chapter == CHAPTERS[8]:
         show(fig, 340, "closest")
     with c2:
         fig = go.Figure(go.Scatter(x=mon.index, y=mon.gain.cumsum(), name="Extra revenue, cumulative", fill="tozeroy",
-                                   line=dict(color=LONG_C, width=2), fillcolor="rgba(27,79,143,0.15)",
+                                   line=dict(color=LONG_C, width=2), fillcolor="rgba(194,65,12,0.15)",
                                    hovertemplate="%{x|%b %Y}: +$%{y:,.2f}M<extra></extra>"))
         fig.update_layout(title="Extra revenue, running total", yaxis_title="$M, cumulative",
                           yaxis_tickprefix="$", showlegend=False)
@@ -930,16 +996,19 @@ elif chapter == CHAPTERS[10]:
 
     if DETAIL and truth is not None:
         cmp_df = pd.DataFrame({
-            "Channel": LABELS * 2, "Source": ["True (hidden)"] * 8 + ["Model estimate"] * 8,
+            "Channel": LABELS * 2, "Source": ["True (hidden)"] * len(LABELS) + ["Model estimate"] * len(LABELS),
             "Accounts per week": list(truth.true_total_per_week) + [contrib[c].mean() for c in LABELS]})
-        fig = px.bar(cmp_df, x="Channel", y="Accounts per week", color="Source", barmode="group",
-                     color_discrete_map={"True (hidden)": BASE_GREY, "Model estimate": PALETTE[0]})
-        fig.update_layout(title="Does the model find the true answer?", xaxis_title="")
-        show(fig, 320, "closest")
+        fig = px.bar(cmp_df, y="Channel", x="Accounts per week", color="Source", barmode="group", orientation="h",
+                     category_orders={"Channel": LABELS},
+                     color_discrete_map={"True (hidden)": BASE_GREY, "Model estimate": LONG_C})
+        fig.update_layout(title="Does the model find the true answer?", yaxis_title="", bargap=0.25)
+        show(fig, 520, "closest")
     if DETAIL:
         st.markdown(f"""
 **Common-sense checks:** each +1 point on the policy rate costs {-model.sales.coefs['interest_rate']:,.0f} accounts a week
-(fewer mortgages); a holiday week costs {-model.sales.coefs['holiday_week']:,.0f}; search fades within about a week while
+(fewer mortgages); a holiday week costs {-model.sales.coefs['holiday_week']:,.0f}; full COVID-19 restrictions cost
+{-model.sales.coefs['covid_restrictions']:,.0f} a week; each point of consumer confidence is worth
+{model.sales.coefs['consumer_confidence']:,.0f}; search fades within about a week while
 TV's brand effect lasts about {half_life(model.brand.media_params['tv']['decay']):.0f} weeks.
 
 **The checklist we apply to any MMM, from a vendor or in-house:** out-of-sample accuracy · plausibility · stability ·
@@ -953,17 +1022,18 @@ confounding · collinearity · calibration with experiments · long-term effects
 # ===========================================================================
 else:
     header("Appendix: how the analysis was done",
-           "A transparent two-stage Marketing Mix Model on four years of weekly data, checked against a known answer. "
+           f"A transparent two-stage Marketing Mix Model on {N_YEARS} years of weekly data, checked against a known answer. "
            "Simple on purpose, so every number can be traced.")
-    st.markdown("""
-1. **Data:** 209 weeks of new accounts, a brand-consideration survey, spend in 8 channels, TV creative scores,
-   4 campaigns, the Bank of Canada policy rate, holidays, competitor activity, severe-weather days, new deposits and a
-   monthly brand funnel tracker. All synthetic except the policy rate and the holiday calendar.
+    st.markdown(f"""
+1. **Data:** {len(df)} weeks ({YEARS}) of new accounts, a brand-consideration survey, spend in {len(CHANNELS)} channels,
+   TV creative scores, 4 campaigns, the Bank of Canada policy rate, holidays, competitor activity, severe-weather days,
+   COVID-19 restrictions, consumer confidence, new deposits and a monthly brand funnel tracker. All synthetic except the
+   policy rate, the holiday calendar and the dates of the major external events.
 2. **Media effects:** every channel gets *carry-over* (an ad keeps working for a while) and *diminishing returns*
    (each extra dollar works a little less hard). TV is weighted by creative quality.
-3. **Brand equation:** brand consideration = base + slow-building effects of TV, Out-of-Home, Social and Radio + competitors.
+3. **Brand equation:** brand consideration = base + slow-building effects of the brand channels ({", ".join(CHANNEL_LABELS[c] for c in BRAND_CHANNELS)}) + competitors.
 4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors + weather
-   + k × consideration + short-term effects of all 8 channels.
+   + COVID-19 restrictions + consumer confidence + k × consideration + short-term effects of all {len(CHANNELS)} channels.
 5. **Outputs:** contributions, ROI and marginal ROI, response curves, an optimised budget split and a forecast.
 6. **Checks:** hold-out test, recovery of the known truth, stability across 6 simulated datasets, creative residual check.
 

@@ -35,14 +35,26 @@ from scipy.optimize import lsq_linear, minimize
 # ---------------------------------------------------------------------------
 # Names used everywhere in the project
 # ---------------------------------------------------------------------------
-CHANNELS = ["tv", "paid_search", "social", "display", "radio", "ooh", "email", "branch_promos"]
+# The 12 channels a large Canadian retail bank typically buys
+CHANNELS = ["tv", "online_video", "sponsorships", "ooh", "radio", "paid_search", "social", "display",
+            "affiliates", "email", "direct_mail", "branch_promos"]
 CHANNEL_LABELS = {
-    "tv": "TV", "paid_search": "Paid Search", "social": "Social Media", "display": "Online Display",
-    "radio": "Radio", "ooh": "Out-of-Home", "email": "Email / CRM", "branch_promos": "Branch Promotions",
+    "tv": "TV", "online_video": "Online Video / CTV", "sponsorships": "Sports Sponsorships", "ooh": "Out-of-Home",
+    "radio": "Radio & Audio", "paid_search": "Paid Search", "social": "Social Media", "display": "Online Display",
+    "affiliates": "Affiliates & Comparison Sites", "email": "Email / CRM", "direct_mail": "Direct Mail",
+    "branch_promos": "Branch Promotions",
 }
-BRAND_CHANNELS = ["tv", "ooh", "social", "radio"]   # channels we allow to build brand consideration
+# Channel families: used to colour charts (8+ channels can't each get a distinct, readable colour)
+CHANNEL_FAMILY = {
+    "tv": "Brand & reach", "online_video": "Brand & reach", "sponsorships": "Brand & reach", "ooh": "Brand & reach",
+    "radio": "Brand & reach", "paid_search": "Digital performance", "social": "Digital performance",
+    "display": "Digital performance", "affiliates": "Digital performance", "email": "Direct & CRM",
+    "direct_mail": "Direct & CRM", "branch_promos": "Branch",
+}
+BRAND_CHANNELS = ["tv", "online_video", "sponsorships", "ooh", "social", "radio"]  # may build brand consideration
 OUTSIDE_FACTORS = {"interest_rate": "Interest rates", "holiday_week": "Holidays",
-                   "competitor_promo_index": "Competitor promos", "severe_weather_days": "Weather"}
+                   "competitor_promo_index": "Competitor promos", "severe_weather_days": "Weather",
+                   "covid_restrictions": "COVID-19 restrictions", "consumer_confidence": "Consumer confidence"}
 
 # Grids of candidate values we try for each channel (a simple "grid search")
 SHORT_DECAYS = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
@@ -230,6 +242,10 @@ class BankMMM:
         out["Baseline"] = self.sales.fitted - total_media - outside
         return out
 
+    def current_spend(self, weeks: int = 52) -> dict:
+        """'Today's plan': average weekly spend per channel over the last year ($K)."""
+        return {ch: float(self.data[ch].iloc[-weeks:].mean()) for ch in CHANNELS}
+
     # -- ROI -----------------------------------------------------------------
     def roi_table(self, value_per_account: float) -> pd.DataFrame:
         """ROI = revenue generated / money spent.
@@ -240,11 +256,12 @@ class BankMMM:
           Budget should move towards the channels with the highest mROI.
         """
         c = self.contributions()
+        today = self.current_spend()
         rows = []
         for ch in CHANNELS:
             spend_k = self.data[ch].sum()
             short, long = c[f"short::{ch}"].sum(), c[f"long::{ch}"].sum()
-            avg = self.data[ch].mean()
+            avg = today[ch]  # marginal ROI at TODAY's spend level
             step = avg * 0.01
             extra = self.weekly_response(ch, avg + step) - self.weekly_response(ch, avg)
             rows.append({
@@ -299,7 +316,7 @@ def fit_bank_mmm(df: pd.DataFrame, use_creative: bool = True, fit_rows=None) -> 
 def response_curves(m: BankMMM, value_per_account: float, max_multiple: float = 3.0) -> pd.DataFrame:
     rows = []
     for ch in CHANNELS:
-        avg = m.data[ch].mean()
+        avg = m.current_spend()[ch]
         grid = np.linspace(0, avg * max_multiple, 60)
         rev = m.weekly_response(ch, grid) * value_per_account / 1000
         rows += [{"channel": CHANNEL_LABELS[ch], "key": ch, "weekly_spend_$K": s,
@@ -327,7 +344,8 @@ def optimise_budget(m: BankMMM, total_weekly_budget: float, max_change: float = 
     which keeps the recommendation realistic (no channel is switched off).
     Channels listed in `hold` stay at today's spend (e.g. until a test confirms them).
     """
-    current = np.array([m.data[ch].mean() for ch in CHANNELS])
+    today = m.current_spend()
+    current = np.array([today[ch] for ch in CHANNELS])
     lo, hi = current * (1 - max_change), current * (1 + max_change)
     for i, ch in enumerate(CHANNELS):
         if ch in hold:
@@ -354,7 +372,8 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
       flighting), scaled so each channel's average matches `weekly_plan`.
     * TV creative: the chosen pre-test score (default: average).
     * Outside factors: interest rate stays at its latest value, competitors behave
-      like last quarter, holidays follow the calendar, weather is a typical year.
+      like last quarter, holidays follow the calendar, weather is a typical year,
+      no COVID restrictions, consumer confidence stays at last quarter's level.
     * Adstock carries over from the last weeks of history, so there is no jump.
     """
     from generate_data import holiday_flag  # same holiday calendar as the history
@@ -370,6 +389,8 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
         fut["tv_creative_score"] = creative_score
     fut["interest_rate"] = hist["interest_rate"].iloc[-1]
     fut["competitor_promo_index"] = hist["competitor_promo_index"].iloc[-13:].mean()
+    fut["covid_restrictions"] = 0.0
+    fut["consumer_confidence"] = hist["consumer_confidence"].iloc[-13:].mean()
     fut["holiday_week"] = holiday_flag(fut["week"])
     # weather: a typical year (average severe-weather days for that week of the year)
     woy = lambda w: w.dt.isocalendar().week.astype(int).clip(upper=52)  # noqa: E731
@@ -429,7 +450,7 @@ def revenue_impact_forecast(m: BankMMM, plan: dict, value_per_account: float, cr
     two forecasts can be split exactly into one piece per channel (the "waterfall").
     Returns the two weekly forecasts and the per-channel change in accounts.
     """
-    current = {ch: m.data[ch].mean() for ch in CHANNELS}
+    current = m.current_spend()
     base = forecast_next_year(m, current, creative_score, weeks)
     new = forecast_next_year(m, plan, creative_score, weeks)
     by_channel = {}

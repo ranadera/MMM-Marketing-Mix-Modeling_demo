@@ -56,7 +56,7 @@ Imagine you run a bakery. Sales went up this month. Was it the flyers you handed
 weather, or the fact that the shop next door closed? **Marketing Mix Modeling (MMM)** is a way of answering that
 kind of question with data.
 
-It looks at **two to four years of weekly history**: how much was sold, how much was spent on each type of advertising,
+It looks at **several years of weekly history (this demo uses nine)**: how much was sold, how much was spent on each type of advertising,
 and everything else that was going on (seasons, holidays, prices, competitors, weather). Then it works out how much of the
 sales each of those things explains.
 """)
@@ -103,7 +103,7 @@ Switch the layers on and off below to see how each one shapes the total. (A made
     # Seasonality goes up AND down, so it reshapes the baseline layer instead of stacking on top of it
     base_layer = ("Baseline + seasonality", base + season) if show_season else ("Baseline", base)
     layers = [(base_layer[0], base_layer[1], BASE_GREY, True),
-              ("TV campaigns", tv, PALETTE[0], show_tv), ("Paid search", search, PALETTE[1], show_search)]
+              ("TV campaigns", tv, PALETTE[1], show_tv), ("Paid search", search, PALETTE[0], show_search)]
     fig = go.Figure()
     for name, vals, color, on in layers:
         if on:
@@ -133,7 +133,7 @@ Move the slider to see what different memories look like.
     fig = go.Figure()
     fig.add_bar(x=weeks, y=burst, name="Money spent (a 3-week TV burst)", marker_color=BASE_GREY)
     fig.add_scatter(x=weeks, y=geometric_adstock(burst, decay), name="Effect on customers",
-                    line=dict(color=PALETTE[0], width=3))
+                    line=dict(color=PALETTE[1], width=3))
     fig.update_layout(title=f"The ads stop in week 4, but the effect lingers (half-life ≈ {half_life(decay):.1f} weeks)",
                       xaxis_title="Week")
     show(fig, 330)
@@ -161,7 +161,7 @@ Think of watering a plant: the first glass helps a lot, the fifth glass mostly r
     point = st.slider("Spend level (1.0 = today)", 0.1, 3.0, 1.0, 0.1)
     y = hill_saturation(x, 1.0, s) * 100
     fig = go.Figure()
-    fig.add_scatter(x=x, y=y, name="Result", line=dict(color=PALETTE[0], width=3))
+    fig.add_scatter(x=x, y=y, name="Result", line=dict(color=PALETTE[1], width=3))
     fig.add_scatter(x=[point], y=hill_saturation([point], 1.0, s) * 100, mode="markers", name="You are here",
                     marker=dict(size=13, color=INK, line=dict(color="white", width=2)))
     fig.update_layout(title="Result vs spend (% of the most this channel could ever deliver)",
@@ -234,7 +234,7 @@ the next dollar returns little to channels where it returns a lot.
     with c2:
         xs = np.linspace(0, 400, 200)
         fig = go.Figure()
-        fig.add_scatter(x=xs, y=max_rev * xs / (xs + half), name="Revenue", line=dict(color=PALETTE[0], width=3))
+        fig.add_scatter(x=xs, y=max_rev * xs / (xs + half), name="Revenue", line=dict(color=PALETTE[1], width=3))
         fig.add_scatter(x=[spend_k], y=[rev], mode="markers", name="Your spend",
                         marker=dict(size=13, color=INK, line=dict(color="white", width=2)))
         fig.update_layout(title="As spend rises, ROI stays decent but the next dollar returns less and less",
@@ -323,7 +323,7 @@ Each dot is one week: how much was spent, and how many accounts opened.
     slope, intercept = np.polyfit(spend, accounts, 1)
     xs = np.linspace(0, 200, 50)
     fig = go.Figure()
-    fig.add_scatter(x=spend, y=accounts, mode="markers", name="One week", marker=dict(color=PALETTE[0], size=8))
+    fig.add_scatter(x=spend, y=accounts, mode="markers", name="One week", marker=dict(color=PALETTE[1], size=8))
     fig.add_scatter(x=xs, y=intercept + slope * xs, name="Best-fit line", line=dict(color=INK, width=2))
     fig.update_layout(title="Regression finds the line that best fits the weeks", xaxis_title="Ad spend ($K)",
                       yaxis_title="Accounts opened")
@@ -392,14 +392,14 @@ with tabs[9]:
          "The grey bottom layer is the base (what we'd get with no marketing). Each coloured layer on top is one "
          "channel. Thicker layer = more accounts from that channel that week."),
         ("Short-term vs long-term bars",
-         "Light blue = accounts that opened within weeks of the ad. Dark blue = accounts that came later through higher "
-         "brand consideration. Brand channels have big dark-blue parts."),
+         "Light orange = accounts that opened within weeks of the ad. Dark orange = accounts that came later through higher "
+         "brand consideration. Brand channels have big dark-orange parts."),
         ("Pre-test score vs in-market result",
          "Each dot is one TV ad. Dots above the dashed line beat expectations; dots below fell short. If dots rise "
          "from left to right, the pre-test score predicts real-world results."),
         ("ROI vs marginal ROI bars",
-         "Grey = return on all money spent so far. Dark blue = return on the next dollar. Budget should flow toward "
-         "channels with tall dark-blue bars."),
+         "Grey = return on all money spent so far. Dark orange = return on the next dollar. Budget should flow toward "
+         "channels with long dark-orange bars."),
         ("Response curves",
          "One curve per channel: how revenue changes as weekly spend changes. The dot is today. Steep at the dot = "
          "room to grow; flat = saturated."),

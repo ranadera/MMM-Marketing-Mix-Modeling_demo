@@ -13,16 +13,22 @@ import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 
-from mmm_model import CHANNEL_LABELS, CHANNELS
+from mmm_model import CHANNEL_FAMILY, CHANNEL_LABELS, CHANNELS
 
 ROOT = Path(__file__).resolve().parent.parent
 BANK = "Maplecrest National Bank"
 
-# One fixed colour per channel, used in every chart (never changes between charts)
+# Validated categorical palette (fixed order). 12 channels are too many for one colour each,
+# so channels are coloured by FAMILY (4 colours) and always carry a text label.
 PALETTE = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-COLORS = {CHANNEL_LABELS[ch]: PALETTE[i] for i, ch in enumerate(CHANNELS)}
+FAMILY_COLORS = {"Brand & reach": "#f47230", "Digital performance": "#257de0", "Direct & CRM": "#00b894",
+                 "Branch": "#6a4ce2"}
+COLORS = {CHANNEL_LABELS[ch]: FAMILY_COLORS[CHANNEL_FAMILY[ch]] for ch in CHANNELS}
+FAMILY_OF = {CHANNEL_LABELS[ch]: CHANNEL_FAMILY[ch] for ch in CHANNELS}
 BASE_GREY, GREY, INK = "#d4d4d4", "#8f8f8f", "#191919"
-SHORT_C, LONG_C = "#8dbbef", "#1b4f8f"   # short-term (light blue) vs long-term brand (dark blue)
+# Orange theme accents: short-term (light orange) vs long-term brand (deep orange)
+SHORT_C, LONG_C = "#f9b98a", "#c2410c"
+ACCENT_BG = "#fff4ec"
 LABELS = [CHANNEL_LABELS[c] for c in CHANNELS]
 
 
@@ -59,6 +65,6 @@ def load_results() -> dict:
 def takeaway(text: str) -> None:
     """A highlighted 'key takeaway' box at the top of a chapter."""
     st.markdown(
-        f"<div style='border-left:5px solid {LONG_C};background:#f3f7fc;padding:14px 18px;"
+        f"<div style='border-left:5px solid {LONG_C};background:{ACCENT_BG};padding:14px 18px;"
         f"border-radius:6px;margin:4px 0 18px 0;font-size:1.08rem;color:{INK}'>"
         f"<b>Key takeaway.</b> {text}</div>", unsafe_allow_html=True)
