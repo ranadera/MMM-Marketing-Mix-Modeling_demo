@@ -1,0 +1,70 @@
+# Presenter guide: a 5-minute walk-through
+
+A suggested talk track for presenting the app to marketing leaders. The numbers below come from the
+default settings ($450 first-year revenue per account). If you change the inputs, read them off the app instead.
+
+## Before you start
+
+* Run `streamlit run app.py` and open the **★ The 60-second story** chapter.
+* Set **Who is in the room?** to match the audience: *Executive* for senior leaders, *Analyst* for a technical panel.
+* Say early: *"The bank is fictional and the data is synthetic, so we know the true answer and can check the model."*
+
+## The talk track
+
+**1. Start with the answer (60-second story, about 1 minute)**
+> "Marketing drives about a third of our new accounts, and every dollar returns about $2.88.
+> But if we only count this week's sales, that drops to $2.15. A quarter of marketing's value arrives later,
+> through the brand. And if we re-mix the same budget, we can add about 21,000 accounts, or $9.5M, a year."
+
+**2. Why the brand matters (chapter 5, about 1 minute)**
+> "Each point of brand consideration is worth about 500 accounts a week. TV, Out-of-Home and Radio look
+> average on short-term sales, but strong once we count what they do for the brand. If we judged them on
+> short-term sales alone, we'd cut exactly the wrong things."
+
+**3. Creative is a multiplier (chapter 6, about 1 minute)**
+> "Our pre-test scores are not just a creative opinion: ads that scored higher consistently beat the model's
+> expectations. Moving from an average ad to our best kind of ad is worth about 38,000 accounts a year for the
+> same TV budget. Story-led ads beat rate-and-feature ads."
+
+**4. What to do (chapter 9, about 1 minute)**
+> "Re-mix, don't cut. Raise the creative bar. And for the channels flagged *test first*, run a geo experiment
+> before making the full move."
+
+**5. Why you can trust it, and where you can't (chapter 10, about 1 minute)**
+> "It predicts weeks it has never seen within half a percent. It finds the true answer for the big channels.
+> And when we re-ran it on six simulated worlds, the small channels moved around a lot. That's exactly where
+> we should test before we bet."
+
+## Questions you may get, and short answers
+
+**Why synthetic data?**
+Real data is confidential, and synthetic data lets us check the method against a known answer. It is the same
+idea you'd use to evaluate a vendor's model before trusting it.
+
+**How would you evaluate an MMM from a vendor or agency?**
+Use the checklist in chapter 10: out-of-sample accuracy, plausibility, stability, confounding, collinearity,
+calibration with experiments, long-term effects and uncertainty ranges. Ask for the hold-out results and for
+how the model behaves when a quarter of data is added.
+
+**What if the MMM and an experiment disagree?**
+Trust the experiment for that specific question (it measures cause), then use it to recalibrate the model,
+for example as a prior in a Bayesian MMM. Disagreement is a signal to investigate, not to pick a side.
+
+**Why does the model use predicted consideration instead of the survey itself?**
+Weekly survey samples are noisy. Putting a noisy measure straight into a regression makes its effect look
+smaller than it really is (attenuation bias). Using the part of consideration that the model can explain avoids
+that.
+
+**How does behavioural science come in?**
+People choose a bank at life moments (first job, first home, tax time). The brand that comes to mind first
+wins (mental availability). That's why brand building pays back later, and why emotional, memorable creative
+outperforms rational ads.
+
+**How would you run this every quarter?**
+One command (`python src/run_pipeline.py`) refreshes data, models and validation tests. In production the data
+step would read from the warehouse, and the app would become the standing report, so analysts spend their time on
+insight rather than rebuilding decks.
+
+**What are the limitations?**
+It is a simple, transparent model: no regional data, no Bayesian priors, and effects beyond about a year are only
+partly captured. Small channels are uncertain. It shows patterns shaped by assumptions; experiments confirm cause.
