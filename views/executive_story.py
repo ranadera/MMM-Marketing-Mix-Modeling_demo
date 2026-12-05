@@ -1,0 +1,681 @@
+"""
+executive_story.py - the results of the Maplecrest National Bank MMM, told for decision-makers.
+
+Every chapter follows the same executive pattern:
+  1. a headline that states the insight (not just the topic),
+  2. one "key takeaway" box,
+  3. one or two charts that prove it,
+  4. detail that only appears when the "Detail level" switch asks for it.
+
+The concepts behind it (adstock, saturation, ROI vs mROI...) are explained on the
+separate "Beginner's guide to MMM" page.
+"""
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+from mmm_model import (
+    BRAND_CHANNELS, CHANNEL_LABELS, CHANNELS, OUTSIDE_FACTORS, forecast_next_year,
+    optimise_budget, plan_outcome, response_curves,
+)
+from ui_common import (
+    BANK, BASE_GREY, COLORS, GREY, INK, LABELS, LONG_C, PALETTE, ROOT, SHORT_C,
+    half_life, load_results, show, takeaway,
+)
+
+# ---------------------------------------------------------------------------
+# Model results and the headline numbers used throughout the story
+# ---------------------------------------------------------------------------
+R = load_results()
+model = R["main"]
+df = model.data
+avg_spend = {ch: df[ch].mean() for ch in CHANNELS}
+weekly_budget = sum(avg_spend.values())
+truth_path = ROOT / "data" / "true_parameters.csv"
+truth = pd.read_csv(truth_path) if truth_path.exists() else None
+
+CHAPTERS = [
+    "Executive summary",
+    "The business question",
+    "What drives new accounts",
+    "Brand: the long game",
+    "Creative: the multiplier",
+    "Where the next dollar works hardest",
+    "Plan & forecast",
+    "Recommendations & decisions",
+    "How confident are we?",
+    "Appendix: method",
+]
+
+# ---------------------------------------------------------------------------
+# Sidebar
+# ---------------------------------------------------------------------------
+st.sidebar.markdown(f"### 🏦 {BANK}")
+st.sidebar.caption("Marketing Mix Review, 2022 to 2025. Fictional bank, synthetic data.")
+st.session_state.setdefault("chapter", CHAPTERS[0])
+chapter = st.sidebar.radio("Chapters", CHAPTERS, key="chapter",
+                           format_func=lambda c: f"{CHAPTERS.index(c)}. {c}" if CHAPTERS.index(c) else f"★ {c}")
+st.sidebar.divider()
+level = st.sidebar.segmented_control("Detail level", ["Executive", "Detailed", "Analyst"], default="Executive",
+                                     help="Executive: headline and proof only. Detailed: tables and extra charts. "
+                                          "Analyst: methods and caveats too.") or "Executive"
+DETAIL = level in ("Detailed", "Analyst")
+ANALYST = level == "Analyst"
+value_per_account = st.sidebar.number_input(
+    "Value of one new account ($, first-year revenue)", min_value=50, max_value=2000, value=450, step=25,
+    help="Turns 'new accounts' into dollars. Change it to see how ROI moves.")
+st.sidebar.caption("New to MMM? Open the **Beginner's guide** page at the top of this sidebar.")
+
+# Headline numbers
+roi = model.roi_table(value_per_account)
+contrib = model.contributions()
+media_share = contrib[LABELS].sum().sum() / df["new_accounts"].sum()
+total_spend_k = df[CHANNELS].to_numpy().sum()
+roi_short_all = roi["short_accounts"].sum() * value_per_account / 1000 / total_spend_k
+roi_total_all = roi["accounts"].sum() * value_per_account / 1000 / total_spend_k
+long_share = roi["long_accounts"].sum() / roi["accounts"].sum()
+annual_budget_m = weekly_budget * 52 / 1000
+
+
+@st.cache_data
+def best_plan(_m, budget):
+    return optimise_budget(_m, budget)
+
+
+opt_plan = best_plan(model, weekly_budget)
+today_out = plan_outcome(model, avg_spend, value_per_account)
+opt_out = plan_outcome(model, opt_plan, value_per_account)
+uplift_accounts_yr = (opt_out.weekly_accounts.sum() - today_out.weekly_accounts.sum()) * 52
+uplift_rev_yr = uplift_accounts_yr * value_per_account / 1e6
+uplift_pct = opt_out.weekly_accounts.sum() / today_out.weekly_accounts.sum() - 1
+
+# Confidence per channel = how much its ROI moved across 6 simulated worlds (chapter 8)
+_stab = R["stability"].groupby("channel")["estimated_ROI"].agg(["min", "max", "median"])
+_spread = (_stab["max"] - _stab["min"]) / _stab["median"]
+CONFIDENCE = {ch: ("High" if s < 0.5 else "Medium" if s < 1.0 else "Low") for ch, s in _spread.items()}
+UNCERTAIN = {ch for ch, c in CONFIDENCE.items() if c == "Low"}
+
+# Creative: value of moving from an average (3.5-star) ad to the best (4.5-star) ad
+_tv = avg_spend["tv"]
+creative_gain_yr = float(model.weekly_response("tv", _tv, 4.5) - model.weekly_response("tv", _tv, 3.5)) * 52
+
+
+# ---------------------------------------------------------------------------
+# Layout helpers
+# ---------------------------------------------------------------------------
+def header(headline: str, key_takeaway: str) -> None:
+    n = CHAPTERS.index(chapter)
+    st.caption(f"{BANK.upper()} · MARKETING MIX REVIEW · "
+               + ("EXECUTIVE SUMMARY" if n == 0 else f"CHAPTER {n} OF {len(CHAPTERS) - 1}: {chapter.upper()}"))
+    st.title(headline)
+    takeaway(key_takeaway)
+
+
+def _go(step: int) -> None:
+    st.session_state.chapter = CHAPTERS[(CHAPTERS.index(st.session_state.chapter) + step) % len(CHAPTERS)]
+
+
+def footer() -> None:
+    """Previous / next buttons, so the story can be presented like a deck."""
+    st.divider()
+    n = CHAPTERS.index(chapter)
+    c1, _, c3 = st.columns([1, 2, 1])
+    if n > 0:
+        c1.button(f"← {CHAPTERS[n - 1]}", on_click=_go, args=(-1,), width="stretch")
+    if n < len(CHAPTERS) - 1:
+        c3.button(f"{CHAPTERS[n + 1]} →", on_click=_go, args=(1,), width="stretch", type="primary")
+
+
+def shift_chart(title: str) -> go.Figure:
+    """The optimiser's budget moves, flagging channels where the model is less certain."""
+    shift = pd.DataFrame({"Channel": LABELS, "Change": [opt_plan[c] / avg_spend[c] - 1 for c in CHANNELS]})
+    shift = shift.sort_values("Change")
+    text = [f"{v:+.0%}" + ("  · test first" if ch in UNCERTAIN else "") for ch, v in zip(shift.Channel, shift.Change)]
+    fig = go.Figure(go.Bar(x=shift.Change, y=shift.Channel, orientation="h",
+                           marker_color=[LONG_C if v >= 0 else BASE_GREY for v in shift.Change],
+                           text=text, textposition="outside", cliponaxis=False,
+                           hovertemplate="%{y}: %{x:+.0%}<extra></extra>"))
+    fig.update_layout(title=title, xaxis_tickformat="+.0%", xaxis_range=[-1.3, 1.05], xaxis_tickvals=[-0.5, 0, 0.5])
+    return fig
+
+
+def creative_table() -> pd.DataFrame:
+    """Did each TV ad beat or miss expectations?
+
+    We take the model that IGNORES creative quality and average its errors
+    (actual minus predicted) over the weeks each ad was on air. If pre-test scores
+    mean something, high-scoring ads should beat that model.
+    """
+    nc = R["no_creative"]
+    cons_smooth = df["brand_consideration"].rolling(5, center=True, min_periods=1).mean()
+    d = df.assign(acc_gap=df["new_accounts"] - nc.sales.fitted, cons_gap=cons_smooth - nc.brand.fitted)
+    g = d.groupby("tv_creative", sort=False).agg(
+        style=("tv_creative_style", "first"), score=("tv_creative_score", "first"),
+        on_air_from=("week", "min"), tv_spend_k=("tv", "sum"),
+        accounts_vs_expected=("acc_gap", "mean"), consideration_vs_expected=("cons_gap", "mean"))
+    g["on_air_from"] = g["on_air_from"].dt.strftime("%b %Y")
+    return g.reset_index()
+
+
+# ===========================================================================
+# EXECUTIVE SUMMARY
+# ===========================================================================
+if chapter == CHAPTERS[0]:
+    header(f"Marketing drives {media_share:.0%} of new accounts, and the same budget can deliver ${uplift_rev_yr:,.1f}M more a year",
+           f"Every $1 of marketing returns <b>${roi_total_all:.2f}</b>, but {long_share:.0%} of that value arrives months later "
+           f"through the brand. Short-term reporting misses it, and that is why the budget is not yet in the right place.")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("New accounts driven by marketing", f"{media_share:.0%}",
+              help="The rest would open anyway: brand built over decades, branches, seasonality")
+    c2.metric("Return on every $1 of marketing", f"${roi_total_all:.2f}",
+              f"${roi_short_all:.2f} counting short-term only", delta_color="off")
+    c3.metric("Value that arrives through the brand", f"{long_share:.0%}",
+              help="Accounts that come through higher brand consideration, weeks or months after the ad")
+    c4.metric("Upside, same total budget", f"+${uplift_rev_yr:,.1f}M / yr",
+              f"+{uplift_accounts_yr:,.0f} accounts", delta_color="off")
+
+    left, right = st.columns([5, 4], gap="large")
+    with left:
+        st.markdown(f"""
+#### Three things we learned
+1. **Brand building pays, just later.** TV, Out-of-Home and Radio look average on this week's sales but are among our
+   best investments once their brand effect is counted.
+2. **Creative quality is a multiplier.** Ads that score higher in pre-testing deliver more in market. Moving from an
+   average to a top-scoring ad is worth ≈ **{creative_gain_yr:,.0f} accounts a year** on the same TV budget.
+3. **Some channels are full, others have room.** Re-mixing the same budget lifts marketing-driven accounts by
+   **{uplift_pct:+.0%}**.
+
+#### The decisions we are asking for
+1. **Approve the budget re-mix** shown on the right for next year's plan.
+2. **Protect brand media** and judge it on brand consideration as well as short-term sales.
+3. **Set a creative bar:** only air TV that scores 3.5+ stars in pre-testing.
+4. **Fund geo tests** for the channels marked *test first* before making the full move.
+""")
+    with right:
+        show(shift_chart("Recommended budget shift, same total budget"), 380, "closest")
+        st.caption("“Test first” = the model is less certain about this channel (see *How confident are we?*).")
+    footer()
+
+
+# ===========================================================================
+# 1. THE BUSINESS QUESTION
+# ===========================================================================
+elif chapter == CHAPTERS[1]:
+    header("We spend about ${:,.0f}M a year on marketing. What is it really buying us?".format(annual_budget_m),
+           "The CMO's question has three parts: what is working, what is our marketing doing for the brand, and how "
+           "should we spend next year? We answer it with four years of weekly data across eight channels.")
+    st.markdown(f"""
+**{BANK}** is a *fictional* Toronto-headquartered bank, sized like one of the ten largest retail banks in North America,
+with customers in Canada and the US. It runs eight channels and four big campaigns timed to the moments when people
+choose a bank: tax season, first homes, back-to-school and holiday spending.
+""")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Weeks of data", f"{len(df)}", f"{df.week.min():%b %Y} to {df.week.max():%b %Y}", delta_color="off")
+    c2.metric("New accounts per week", f"{df.new_accounts.mean():,.0f}")
+    c3.metric("Brand consideration", f"{df.brand_consideration.mean():.0f}%", "weekly survey", delta_color="off")
+    c4.metric("Marketing spend, 4 years", f"${total_spend_k / 1000:,.0f}M")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        fig = go.Figure(go.Scatter(x=df.week, y=df.new_accounts, line=dict(color=INK, width=2), name="Accounts"))
+        fig.update_layout(title="Business result: new accounts per week", showlegend=False)
+        show(fig, 300)
+    with c2:
+        fig = go.Figure(go.Scatter(x=df.week, y=df.brand_consideration, line=dict(color=LONG_C, width=2),
+                                   name="Consideration"))
+        fig.update_layout(title="Brand health: % who would consider us", showlegend=False, yaxis_ticksuffix="%")
+        show(fig, 300)
+
+    spend_share = (df[CHANNELS].sum() / total_spend_k).rename(index=CHANNEL_LABELS).sort_values()
+    fig = go.Figure(go.Bar(x=spend_share.values, y=spend_share.index, orientation="h",
+                           marker_color=[COLORS[c] for c in spend_share.index],
+                           text=[f"{v:.0%}" for v in spend_share.values], textposition="outside", cliponaxis=False,
+                           hovertemplate="%{y}: %{x:.0%} of spend<extra></extra>"))
+    fig.update_layout(title="Where the money goes (share of 4-year spend)", xaxis_tickformat=".0%")
+    show(fig, 320, "closest")
+
+    if DETAIL:
+        st.subheader("Campaigns overlap, so we need a model to separate their effects")
+        campaigns = {
+            "campaign_tax_season": ("Tax Season: savings & investments", "Search, Email, Branch"),
+            "campaign_spring_mortgage": ("Spring Mortgage: first homes", "TV, Search, Radio"),
+            "campaign_back_to_school": ("Back-to-School: student banking", "Social, Display, Out-of-Home"),
+            "campaign_holiday_cashback": ("Holiday Cashback Card", "TV, Social, Email, Out-of-Home"),
+        }
+        rows = []
+        for col, (name, chans) in campaigns.items():
+            live = df[df[col] == 1].copy()
+            live["block"] = (live.week.diff() != pd.Timedelta(weeks=1)).cumsum()
+            for _, g in live.groupby("block"):
+                rows.append({"Campaign": name, "Start": g.week.min(), "End": g.week.max() + pd.Timedelta(days=6),
+                             "Channels": chans})
+        fig = px.timeline(pd.DataFrame(rows), x_start="Start", x_end="End", y="Campaign",
+                          hover_data=["Channels"], color_discrete_sequence=[GREY])
+        fig.update_yaxes(autorange="reversed", title="")
+        show(fig, 260, "closest")
+        c1, c2 = st.columns(2)
+        with c1:
+            fig = go.Figure(go.Scatter(x=df.week, y=df.interest_rate, line=dict(color=INK, width=2, shape="hv")))
+            fig.update_layout(title="Outside factor: Bank of Canada policy rate, % (public data)", showlegend=False)
+            show(fig, 260)
+        with c2:
+            fig = go.Figure(go.Scatter(x=df.week, y=df.competitor_promo_index, line=dict(color=INK, width=2)))
+            fig.update_layout(title="Outside factor: competitor sign-up bonus activity (0 to 1)", showlegend=False)
+            show(fig, 260)
+    if ANALYST:
+        with st.expander("Raw data (what the analyst receives)"):
+            st.dataframe(df, width="stretch", hide_index=True)
+    footer()
+
+
+# ===========================================================================
+# 2. WHAT DRIVES NEW ACCOUNTS
+# ===========================================================================
+elif chapter == CHAPTERS[2]:
+    top = roi.sort_values("accounts", ascending=False).iloc[0]
+    header(f"{1 - media_share:.0%} of accounts come from our base. Marketing adds the other {media_share:.0%}.",
+           f"Our brand, branches and the seasons bring in most accounts every week. Marketing adds {media_share:.0%} on top, and "
+           f"<b>{top.channel}</b> is the biggest single driver. Interest rates and competitor bonuses also move the numbers, "
+           "so the model separates them out before giving marketing any credit.")
+    stack = contrib[["week"] + LABELS].copy()
+    stack.insert(1, "Base (no marketing)", contrib["Baseline"] + contrib[list(OUTSIDE_FACTORS.values())].sum(axis=1))
+    order = ["Base (no marketing)"] + LABELS
+    long_c = stack.melt(id_vars="week", value_vars=order, var_name="Driver", value_name="accounts")
+    fig = px.area(long_c, x="week", y="accounts", color="Driver",
+                  color_discrete_map={**COLORS, "Base (no marketing)": BASE_GREY},
+                  category_orders={"Driver": order}, labels={"accounts": "Accounts per week", "week": ""})
+    fig.update_traces(line=dict(width=0.5))
+    fig.update_layout(title="New accounts each week, split into what drove them")
+    show(fig, 430)
+
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        totals = roi.sort_values("accounts")
+        fig = go.Figure(go.Bar(x=totals.accounts, y=totals.channel, orientation="h",
+                               marker_color=[COLORS[c] for c in totals.channel],
+                               text=[f"{v / 1000:,.0f}K" for v in totals.accounts], textposition="outside",
+                               cliponaxis=False, hovertemplate="%{y}: %{x:,.0f} accounts<extra></extra>"))
+        fig.update_layout(title="Accounts brought by each channel, 4 years (short + long-term)")
+        show(fig, 340, "closest")
+    with c2:
+        eff = contrib[list(OUTSIDE_FACTORS.values())]
+        fig = go.Figure(go.Bar(x=eff.max() - eff.min(), y=eff.columns, orientation="h", marker_color=GREY,
+                               hovertemplate="%{y}: swing of %{x:,.0f} accounts/week<extra></extra>"))
+        fig.update_layout(title="Outside factors: best vs worst week swing", xaxis_title="Accounts per week")
+        show(fig, 340, "closest")
+    if DETAIL:
+        m = model.metrics["sales_fit"]
+        st.markdown(f"**Model fit:** explains {m['r2']:.0%} of the week-to-week movement, average error {m['mape']:.1f}%. "
+                    f"Each +1 point on the policy rate costs about {-model.sales.coefs['interest_rate']:,.0f} accounts a week.")
+        fig = go.Figure()
+        fig.add_scatter(x=df.week, y=df.new_accounts, name="Actual", line=dict(color=INK, width=2))
+        fig.add_scatter(x=df.week, y=model.sales.fitted, name="Model", line=dict(color=PALETTE[1], width=2, dash="dot"))
+        fig.update_layout(title="Actual vs model", yaxis_title="Accounts per week")
+        show(fig, 300)
+    footer()
+
+
+# ===========================================================================
+# 3. BRAND: THE LONG GAME
+# ===========================================================================
+elif chapter == CHAPTERS[3]:
+    k = model.k_brand
+    r_by = roi.set_index("key")
+    tv_long_share = r_by.loc["tv", "long_accounts"] / r_by.loc["tv", "accounts"]
+    header(f"{long_share:.0%} of marketing's value arrives through the brand, and short-term reports miss it",
+           f"Brand media raise consideration, and each extra point of consideration is worth about <b>{k:,.0f} accounts a "
+           f"week</b> (≈ ${k * 52 * value_per_account / 1e6:,.1f}M a year). Counting it lifts marketing ROI from "
+           f"${roi_short_all:.2f} to ${roi_total_all:.2f}. Judge brand media on short-term sales alone and we would cut the wrong things.")
+    c1, c2 = st.columns(2)
+    with c1:
+        br = roi[roi.key.isin(BRAND_CHANNELS)].sort_values("ROI", ascending=False)
+        fig = go.Figure()
+        fig.add_bar(x=br.channel, y=br.ROI_short, name="Short-term only", marker_color=SHORT_C,
+                    text=[f"${v:.2f}" for v in br.ROI_short], textposition="outside")
+        fig.add_bar(x=br.channel, y=br.ROI, name="Including brand effect", marker_color=LONG_C,
+                    text=[f"${v:.2f}" for v in br.ROI], textposition="outside")
+        fig.update_layout(barmode="group", title="ROI of brand channels: two ways of counting",
+                          yaxis_title="$ returned per $1")
+        show(fig, 380, "closest")
+    with c2:
+        r = roi.sort_values("accounts")
+        fig = go.Figure()
+        fig.add_bar(x=r.short_accounts, y=r.channel, orientation="h", name="Short-term (within weeks)",
+                    marker_color=SHORT_C, hovertemplate="%{y}: %{x:,.0f}<extra>short-term</extra>")
+        fig.add_bar(x=r.long_accounts, y=r.channel, orientation="h", name="Long-term (via brand)",
+                    marker_color=LONG_C, hovertemplate="%{y}: %{x:,.0f}<extra>long-term</extra>")
+        fig.update_layout(barmode="stack", title="Accounts by channel, short vs long-term", bargap=0.35)
+        show(fig, 380, "closest")
+    st.markdown(f"**{tv_long_share:.0%} of TV's value arrives after the week it airs.** Its brand effect has a half-life "
+                f"of about {half_life(model.brand.media_params['tv']['decay']):.0f} weeks, against about "
+                f"{half_life(model.sales.media_params['tv']['decay']):.0f} for its short-term effect.")
+    if DETAIL:
+        cons_smooth = df["brand_consideration"].rolling(5, center=True, min_periods=1).mean()
+        fig = go.Figure()
+        fig.add_scatter(x=df.week, y=df.brand_consideration, name="Weekly survey (noisy)", mode="markers",
+                        marker=dict(color=BASE_GREY, size=5))
+        fig.add_scatter(x=df.week, y=cons_smooth, name="5-week average", line=dict(color=INK, width=2))
+        fig.add_scatter(x=df.week, y=model.brand.fitted, name="Explained by brand media + competitors",
+                        line=dict(color=LONG_C, width=2, dash="dot"))
+        fig.update_layout(title="Brand media move the brand tracker", yaxis_ticksuffix="%")
+        show(fig, 340)
+    if ANALYST:
+        with st.expander("For analysts: how the brand link is estimated", expanded=True):
+            st.markdown(f"""
+* **Stage A** regresses the 5-week-smoothed tracker on long-adstock brand media (decay grid 0.6 to 0.95) plus competitor activity.
+  Fit: R² = {model.metrics['brand_fit']['r2']:.2f}.
+* **Stage B** uses the *fitted* consideration from stage A as a regressor in the accounts model. Using the raw survey would
+  bias the brand coefficient toward zero (**attenuation bias** from measurement error), a classic trap with tracking data.
+* Long-term value of a channel = stage-A contribution (points) × {k:,.0f} accounts per point.
+""")
+    footer()
+
+
+# ===========================================================================
+# 4. CREATIVE: THE MULTIPLIER
+# ===========================================================================
+elif chapter == CHAPTERS[4]:
+    ct = creative_table()
+    corr = np.corrcoef(ct.score, ct.accounts_vs_expected)[0, 1]
+    by_style = ct.groupby("style")["accounts_vs_expected"].mean()
+    header(f"Better creative is the cheapest budget increase we have: ≈ {creative_gain_yr:,.0f} accounts a year",
+           f"Our pre-test scores predict how ads perform in market. High-scoring, story-led ads beat expectations and "
+           f"low-scoring, rate-and-feature ads fall short. Moving from an average to a top-scoring ad is worth ≈ "
+           f"${creative_gain_yr * value_per_account / 1e6:,.1f}M a year on the same TV budget.")
+    c1, c2 = st.columns([3, 2])
+    with c1:
+        fig = go.Figure(go.Scatter(
+            x=ct.score, y=ct.accounts_vs_expected, mode="markers+text", text=ct.tv_creative,
+            # ads with the same score get their labels on opposite sides so they don't overlap
+            textposition=[("middle left", "middle right")[k % 2] if n > 1 else "top center"
+                          for k, n in zip(ct.groupby("score").cumcount(), ct.groupby("score")["score"].transform("size"))],
+            marker=dict(size=14, color=LONG_C, line=dict(color="white", width=2)),
+            customdata=ct["style"], hovertemplate="%{text}<br>%{customdata}<br>Score %{x}<br>"
+                                                  "%{y:+,.0f} accounts/week vs expected<extra></extra>"))
+        fig.add_hline(y=0, line_color=GREY, line_dash="dash")
+        fig.update_layout(title=f"Each TV ad: pre-test score vs in-market result (correlation {corr:.2f})",
+                          xaxis_title="Pre-test score (stars)", yaxis_title="Accounts per week vs expected",
+                          xaxis_range=[1.5, 5], showlegend=False)
+        show(fig, 420, "closest")
+    with c2:
+        fig = go.Figure(go.Bar(x=by_style.index, y=by_style.values,
+                               marker_color=[LONG_C if v >= 0 else BASE_GREY for v in by_style.values],
+                               text=[f"{v:+,.0f}" for v in by_style.values], textposition="outside"))
+        fig.add_hline(y=0, line_color=GREY)
+        fig.update_layout(title="Emotional vs rational ads", yaxis_title="Accounts per week vs expected",
+                          showlegend=False)
+        show(fig, 420, "closest")
+    st.markdown("**Why it works:** people remember stories and feelings far better than facts. A warm memory linked to "
+                "our brand is what comes back at the decision moment (a first home, a first paycheque).")
+    if DETAIL:
+        with_c, without_c = model.metrics["sales_fit"], R["no_creative"].metrics["sales_fit"]
+        st.markdown(f"**Evidence:** adding the pre-test score to the model cuts its error from {without_c['mape']:.2f}% to "
+                    f"{with_c['mape']:.2f}%. The chart shows, for the weeks each ad was on air, how many more (or fewer) "
+                    "accounts we opened than a model *ignoring* creative expected.")
+    if ANALYST:
+        with st.expander("For analysts: method and caveats", expanded=True):
+            st.markdown("""
+* TV enters both equations as *quality-weighted* spend: spend × (score ÷ average score).
+* The chart is a **residual check** on the plain-spend model: if creative did not matter, its errors would not line up
+  with the pre-test score. The same pattern shows in the brand tracker.
+* With 8 ads this is strong direction, not proof: each ad ran in a different season and at a different weight.
+""")
+            st.dataframe(ct.rename(columns={"tv_creative": "Creative", "tv_spend_k": "TV spend ($K)"}).round(2),
+                         hide_index=True, width="stretch")
+    footer()
+
+
+# ===========================================================================
+# 5. WHERE THE NEXT DOLLAR WORKS HARDEST
+# ===========================================================================
+elif chapter == CHAPTERS[5]:
+    by_mroi = roi.sort_values("mROI", ascending=False)
+    grow, low = by_mroi.head(3).channel.tolist(), by_mroi.tail(2).channel.tolist()
+    header(f"The next dollar works hardest in {', '.join(grow[:-1])} and {grow[-1]}",
+           f"Past ROI tells us what worked; <b>marginal ROI</b> tells us where the <i>next</i> dollar should go. "
+           f"{' and '.join(low)} are close to saturation: extra money there returns the least.")
+    melted = roi.melt(id_vars="channel", value_vars=["ROI", "mROI"], var_name="Measure", value_name="value")
+    melted["Measure"] = melted["Measure"].map({"ROI": "ROI: return on every $ spent so far",
+                                               "mROI": "Marginal ROI: return on the next $"})
+    order = by_mroi.channel.tolist()
+    fig = px.bar(melted, x="channel", y="value", color="Measure", barmode="group", category_orders={"channel": order},
+                 color_discrete_map={"ROI: return on every $ spent so far": BASE_GREY,
+                                     "Marginal ROI: return on the next $": LONG_C},
+                 labels={"value": "$ returned per $1", "channel": ""})
+    fig.add_hline(y=1, line_dash="dash", line_color=GREY, annotation_text="Break-even")
+    fig.update_layout(title="Channels ranked by the return on the next dollar")
+    show(fig, 400, "closest")
+
+    if DETAIL:
+        table = roi[["channel", "spend_$M", "accounts", "cost_per_account_$", "revenue_$M", "ROI_short", "ROI", "mROI"]]
+        table = table.assign(Confidence=table.channel.map(CONFIDENCE)).rename(columns={
+            "channel": "Channel", "spend_$M": "Spend ($M)", "accounts": "Accounts", "cost_per_account_$": "Cost per account ($)",
+            "revenue_$M": "Revenue ($M)", "ROI_short": "Short-term ROI", "ROI": "Total ROI", "mROI": "Marginal ROI"})
+        st.dataframe(table.sort_values("Marginal ROI", ascending=False).style.format({
+            "Spend ($M)": "{:,.1f}", "Accounts": "{:,.0f}", "Cost per account ($)": "{:,.0f}", "Revenue ($M)": "{:,.1f}",
+            "Short-term ROI": "{:.2f}", "Total ROI": "{:.2f}", "Marginal ROI": "{:.2f}"}), hide_index=True, width="stretch")
+
+        st.subheader("Response curves: where each channel sits on its curve")
+        st.caption("The dot is today's average weekly spend. Steep at the dot = room to grow. Flat = close to saturation.")
+        curves = response_curves(model, value_per_account)
+        pick = st.multiselect("Channels", LABELS, default=LABELS)
+        fig = go.Figure()
+        for ch in CHANNELS:
+            name = CHANNEL_LABELS[ch]
+            if name not in pick:
+                continue
+            cdf = curves[curves.channel == name]
+            fig.add_scatter(x=cdf["weekly_spend_$K"], y=cdf["weekly_revenue_$K"], name=name,
+                            line=dict(color=COLORS[name], width=2), legendgroup=name)
+            cur = avg_spend[ch]
+            fig.add_scatter(x=[cur], y=model.weekly_response(ch, [cur]) * value_per_account / 1000, mode="markers",
+                            marker=dict(color=COLORS[name], size=11, line=dict(color="white", width=2)),
+                            showlegend=False, legendgroup=name, name=f"{name} today")
+        fig.update_layout(xaxis_title="Weekly spend ($K)", yaxis_title="Weekly revenue ($K), short + long-term")
+        show(fig, 440, "closest")
+    else:
+        st.caption("Switch *Detail level* to **Detailed** for the full ROI table and the response curves.")
+    footer()
+
+
+# ===========================================================================
+# 6. PLAN & FORECAST
+# ===========================================================================
+elif chapter == CHAPTERS[6]:
+    header(f"The recommended plan adds ≈ {uplift_accounts_yr:,.0f} accounts a year without spending more",
+           "Try any plan here. The optimiser keeps the total budget fixed and moves each channel by at most ±50%, so the "
+           "recommendation stays realistic. Creative quality can be changed too.")
+    for ch in CHANNELS:  # sliders start at 0% change (= today's plan)
+        st.session_state.setdefault(f"s_{ch}", 0)
+
+    left, right = st.columns([1, 2])
+    with left:
+        if st.button("✨ Load the recommended plan", width="stretch", type="primary"):
+            for ch in CHANNELS:
+                st.session_state[f"s_{ch}"] = int(round((opt_plan[ch] / avg_spend[ch] - 1) * 100))
+        if st.button("↺ Reset to today's plan", width="stretch"):
+            for ch in CHANNELS:
+                st.session_state[f"s_{ch}"] = 0
+        score = st.select_slider("TV creative pre-test score next year", options=[2.0, 2.5, 3.0, 3.5, 4.0, 4.5],
+                                 value=3.5)
+        plan = {}
+        for ch in CHANNELS:
+            pct = st.slider(f"{CHANNEL_LABELS[ch]} (today ${avg_spend[ch]:,.0f}K/week)", -50, 50, key=f"s_{ch}",
+                            format="%d%%")
+            plan[ch] = avg_spend[ch] * (1 + pct / 100)
+
+    today = plan_outcome(model, avg_spend, value_per_account, creative_score=3.5)
+    new = plan_outcome(model, plan, value_per_account, creative_score=score)
+    with right:
+        spend_today, spend_new = weekly_budget * 52 / 1000, sum(plan.values()) * 52 / 1000
+        acc_today, acc_new = today.weekly_accounts.sum() * 52, new.weekly_accounts.sum() * 52
+        rev_today, rev_new = today["weekly_revenue_$K"].sum() * 52 / 1000, new["weekly_revenue_$K"].sum() * 52 / 1000
+        d_budget = spend_new - spend_today
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Yearly media budget", f"${spend_new:,.1f}M",
+                  "same as today" if abs(d_budget) < 0.25 else f"{d_budget:+,.1f}M vs today")
+        m2.metric("Accounts from marketing / year", f"{acc_new:,.0f}", f"{acc_new - acc_today:+,.0f}")
+        m3.metric("Marketing ROI", f"${rev_new / spend_new:.2f}", f"{rev_new / spend_new - rev_today / spend_today:+.2f}")
+        st.caption("Long-run averages, once brand consideration has adjusted to the plan. 'Today' = current spend with an "
+                   "average (3.5-star) TV ad.")
+
+        comp = pd.DataFrame({"Channel": LABELS * 2, "Plan": ["Today"] * 8 + ["Your plan"] * 8,
+                             "Weekly spend ($K)": [avg_spend[c] for c in CHANNELS] + [plan[c] for c in CHANNELS]})
+        fig = px.bar(comp, x="Channel", y="Weekly spend ($K)", color="Plan", barmode="group",
+                     color_discrete_map={"Today": BASE_GREY, "Your plan": LONG_C})
+        fig.update_layout(title="Budget by channel", xaxis_title="")
+        show(fig, 300, "closest")
+
+        f_today = forecast_next_year(model, avg_spend, 3.5)
+        f_new = forecast_next_year(model, plan, score)
+        hist = df[df.week > df.week.max() - pd.Timedelta(weeks=52)]
+        fig = go.Figure()
+        fig.add_scatter(x=hist.week, y=hist.new_accounts, name="Last 12 months (actual)", line=dict(color=INK, width=2))
+        fig.add_scatter(x=f_today.week, y=f_today.forecast_accounts, name="Forecast: today's plan",
+                        line=dict(color=GREY, width=2, dash="dot"))
+        fig.add_scatter(x=f_new.week, y=f_new.forecast_accounts, name="Forecast: your plan",
+                        line=dict(color=LONG_C, width=2))
+        fig.update_layout(title=f"Forecast for {df.week.max().year + 1}", yaxis_title="Accounts per week")
+        show(fig, 320)
+        st.caption("Next year repeats this year's campaign calendar at your budget levels. Rates stay at their latest level "
+                   "and competitors behave like last quarter. A planning guide, not a promise.")
+    footer()
+
+
+# ===========================================================================
+# 7. RECOMMENDATIONS & DECISIONS
+# ===========================================================================
+elif chapter == CHAPTERS[7]:
+    header("Re-mix, protect the brand, raise the creative bar, and test before the big moves",
+           f"Together these add ≈ <b>{uplift_accounts_yr:,.0f} accounts and ${uplift_rev_yr:,.1f}M a year</b> from the re-mix "
+           f"alone, plus ≈ {creative_gain_yr:,.0f} accounts if our TV ads move from average to top-scoring.")
+    rec = pd.DataFrame({"Channel": LABELS,
+                        "Budget move": [opt_plan[c] / avg_spend[c] - 1 for c in CHANNELS],
+                        "Marginal ROI": [roi.set_index("key").loc[c, "mROI"] for c in CHANNELS]})
+    rec["Confidence"] = rec.Channel.map(CONFIDENCE)
+    rec["Next step"] = np.where(rec.Confidence == "Low", "Test first",
+                                np.where(rec["Budget move"].abs() < 0.1, "Hold", "Move"))
+    rec = rec.sort_values("Budget move", ascending=False)
+
+    c1, c2 = st.columns([1, 1], gap="large")
+    with c1:
+        show(shift_chart("Recommended budget shift, same total budget"), 380, "closest")
+    with c2:
+        st.markdown("#### By channel")
+        st.dataframe(rec.style.format({"Budget move": "{:+.0%}", "Marginal ROI": "${:.2f}"}),
+                     hide_index=True, width="stretch")
+        st.caption("Confidence comes from re-running the model on 6 simulated datasets (see *How confident are we?*).")
+
+    st.markdown("""
+#### Decisions and owners
+| # | Decision | Owner | How we'll know it worked |
+|---|---|---|---|
+| 1 | Re-mix next year's budget as shown, starting with the high-confidence moves | Media planning | Accounts per $ rise vs plan |
+| 2 | Protect brand media; judge it on brand consideration *and* accounts, not this week's sales | CMO / Brand | Consideration trend in the tracker |
+| 3 | Only air TV ads that score 3.5+ stars in pre-testing; brief for story-led creative | Creative / Agency | Pre-test scores vs in-market results |
+| 4 | Geo-test the low-confidence channels before the full move | Analytics | Test vs control regions |
+| 5 | Refresh the model every quarter with one command; spend analyst time on insight | Analytics | Report ready the week data lands |
+""")
+    footer()
+
+
+# ===========================================================================
+# 8. HOW CONFIDENT ARE WE?
+# ===========================================================================
+elif chapter == CHAPTERS[8]:
+    ho, n_ho = R["holdout"], R["holdout_weeks"]
+    stab = R["stability"]
+    agg = stab.groupby("channel").agg(lo=("estimated_ROI", "min"), hi=("estimated_ROI", "max"),
+                                      mid=("estimated_ROI", "median"), true=("true_ROI", "mean"))
+    agg = agg.loc[[c for c in LABELS if c in agg.index]].iloc[::-1]
+    high = [c for c in LABELS if CONFIDENCE.get(c) == "High"]
+    low = [c for c in LABELS if CONFIDENCE.get(c) == "Low"]
+    header("Confident on the big calls, cautious on the small channels",
+           f"The model predicts weeks it has never seen within {ho.metrics['sales_test']['mape']:.1f}% and finds the true "
+           f"answer for the big channels ({', '.join(high)}). For {', '.join(low)} the estimates move around, so we test "
+           "before we bet.")
+    fig = go.Figure()
+    for ch, r in agg.iterrows():
+        fig.add_scatter(x=[r.lo, r.hi], y=[ch, ch], mode="lines", line=dict(color=COLORS[ch], width=6),
+                        showlegend=False, hoverinfo="skip")
+    fig.add_scatter(x=agg.mid, y=agg.index, mode="markers", name="Median estimate",
+                    marker=dict(color=INK, size=10, line=dict(color="white", width=2)),
+                    hovertemplate="%{y}: median %{x:.2f}<extra></extra>")
+    fig.add_scatter(x=agg.true, y=agg.index, mode="markers", name="True ROI",
+                    marker=dict(symbol="diamond-open", color=INK, size=12, line=dict(width=2)),
+                    hovertemplate="%{y}: true %{x:.2f}<extra></extra>")
+    fig.update_layout(title="ROI estimates across 6 re-runs of the model (narrow bar = confident)",
+                      xaxis_title="Total ROI ($ per $1)")
+    show(fig, 380, "closest")
+    st.caption("Because the data is synthetic, we know the true ROI (diamond). Each bar is the range of estimates when "
+               "we re-simulate the data with different random noise and refit.")
+
+    fig = go.Figure()
+    fig.add_scatter(x=df.week, y=df.new_accounts, name="Actual", line=dict(color=INK, width=2))
+    fig.add_scatter(x=df.week[-n_ho:], y=ho.sales.fitted[-n_ho:], name="Model prediction (weeks it never saw)",
+                    line=dict(color=PALETTE[1], width=2.5))
+    fig.add_vrect(x0=df.week.iloc[-n_ho], x1=df.week.iloc[-1], fillcolor="#f2f2f2", line_width=0, layer="below")
+    fig.update_layout(title=f"Hold-out test: the last {n_ho} weeks were hidden from the model")
+    show(fig, 300)
+
+    if DETAIL and truth is not None:
+        cmp_df = pd.DataFrame({
+            "Channel": LABELS * 2, "Source": ["True (hidden)"] * 8 + ["Model estimate"] * 8,
+            "Accounts per week": list(truth.true_total_per_week) + [contrib[c].mean() for c in LABELS]})
+        fig = px.bar(cmp_df, x="Channel", y="Accounts per week", color="Source", barmode="group",
+                     color_discrete_map={"True (hidden)": BASE_GREY, "Model estimate": PALETTE[0]})
+        fig.update_layout(title="Does the model find the true answer?", xaxis_title="")
+        show(fig, 320, "closest")
+    if DETAIL:
+        st.markdown(f"""
+**Common-sense checks:** each +1 point on the policy rate costs {-model.sales.coefs['interest_rate']:,.0f} accounts a week
+(fewer mortgages); a holiday week costs {-model.sales.coefs['holiday_week']:,.0f}; search fades within about a week while
+TV's brand effect lasts about {half_life(model.brand.media_params['tv']['decay']):.0f} weeks.
+
+**The checklist we apply to any MMM, from a vendor or in-house:** out-of-sample accuracy · plausibility · stability ·
+confounding · collinearity · calibration with experiments · long-term effects · uncertainty ranges.
+""")
+    footer()
+
+
+# ===========================================================================
+# 9. APPENDIX: METHOD
+# ===========================================================================
+else:
+    header("Appendix: how the analysis was done",
+           "A transparent two-stage Marketing Mix Model on four years of weekly data, checked against a known answer. "
+           "Simple on purpose, so every number can be traced.")
+    st.markdown("""
+1. **Data:** 209 weeks of new accounts, a brand-consideration survey, spend in 8 channels, TV creative scores,
+   4 campaigns, the Bank of Canada policy rate, holidays and competitor activity. All synthetic except the policy rate.
+2. **Media effects:** every channel gets *carry-over* (an ad keeps working for a while) and *diminishing returns*
+   (each extra dollar works a little less hard). TV is weighted by creative quality.
+3. **Brand equation:** brand consideration = base + slow-building effects of TV, Out-of-Home, Social and Radio + competitors.
+4. **Sales equation:** new accounts = baseline + trend + seasonality + rates + holidays + competitors
+   + k × consideration + short-term effects of all 8 channels.
+5. **Outputs:** contributions, ROI and marginal ROI, response curves, an optimised budget split and a forecast.
+6. **Checks:** hold-out test, recovery of the known truth, stability across 6 simulated datasets, creative residual check.
+
+One command (`python src/run_pipeline.py`) refreshes all of it. The concepts are explained step by step on the
+**Beginner's guide** page.
+""")
+    if DETAIL:
+        params = pd.DataFrame([{
+            "Channel": CHANNEL_LABELS[c],
+            "Short-term carry-over": p["decay"],
+            "Half-life (weeks)": round(half_life(p["decay"]), 1),
+            "Half-saturation (× avg spend)": p["half_sat"],
+            "Curve shape": p["shape"],
+            "Max accounts / week": round(model.sales.coefs[c]),
+            "Brand carry-over": model.brand.media_params[c]["decay"] if c in BRAND_CHANNELS else None,
+        } for c, p in model.sales.media_params.items()])
+        st.dataframe(params, hide_index=True, width="stretch")
+    st.markdown("""
+**Limitations:** MMM finds patterns shaped by assumptions, not proof of cause; it is strongest next to experiments.
+Channels that always move together are hard to separate. Effects beyond about a year are only partly captured.
+Production MMMs often add Bayesian priors, regional data and uncertainty ranges (for example Meridian, Robyn or PyMC-Marketing).
+""")
+    footer()
