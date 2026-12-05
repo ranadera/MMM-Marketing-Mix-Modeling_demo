@@ -51,6 +51,11 @@ def half_life(decay: float) -> float:
     return float(np.log(0.5) / np.log(decay)) if decay > 0 else 0.0
 
 
+# Columns a saved results file must have; an older file without them is rebuilt, not served
+REQUIRED_COLUMNS = ["covid_restrictions", "consumer_confidence", "market_index", "signup_bonus",
+                    "savings_rate_premium", "competitor_media_m"]
+
+
 @st.cache_resource(show_spinner="Fitting the models for the first time (about 30 seconds)...")
 def load_results() -> dict:
     """Saved results from src/run_pipeline.py (re-created if the file is missing)."""
@@ -62,7 +67,7 @@ def load_results() -> dict:
         results = pickle.load(f)
     # A results file saved by an older version (e.g. fewer channels) is rebuilt, not served
     data = results["main"].data
-    if "lines" not in results or not set(CHANNELS + ["covid_restrictions", "consumer_confidence"]).issubset(data.columns):
+    if "lines" not in results or not set(CHANNELS + REQUIRED_COLUMNS).issubset(data.columns):
         import run_pipeline
         return run_pipeline.run()
     return results

@@ -820,7 +820,9 @@ elif chapter == "Price & competition":
     comp_direct = float(model.sales.coefs["competitor_media_m"])
     comp_brand = float(model.brand.coefs["competitor_media_m"]) * model.k_brand
     comp_total = comp_direct + comp_brand
-    ours_m = df[CHANNELS].sum(axis=1) / 1000
+    # share of voice compares like with like: our paid advertising (not email, mail or branch) vs rivals' advertising
+    paid = [c for c in CHANNELS if CHANNEL_FAMILY[c] in ("Brand & reach", "Digital performance")]
+    ours_m = df[paid].sum(axis=1) / 1000
     sov = ours_m / (ours_m + df["competitor_media_m"])
 
     header(f"Our best sign-up bonus is about ${best:,.0f}, and every extra $1M of rival advertising costs us "
@@ -861,6 +863,10 @@ elif chapter == "Price & competition":
         p1, p2 = st.columns(2)
         p1.number_input("Value of a customer won by the bonus ($, 3 years)", 200, 5000, step=100, key="price_value",
                         help="Bonus customers open a main chequing account, so we value them over three years")
+        st.caption(f"Unlike the rest of the review (first-year value, ${value_per_account:,} per account), the bonus is judged "
+                   "on three-year value: a bonus buys a main chequing relationship, and judging it on year one alone "
+                   "would say never to offer one. Set the value to the sidebar figure to see the first-year view. "
+                   "The curve is per week while an offer runs: the model finds no carry-over after an offer ends.")
         p2.number_input("New customers who claim the bonus anyway (%)", 0, 30, step=1, key="price_claim",
                         help="People who would have joined without the bonus but still qualify for it")
     with right:
@@ -868,7 +874,7 @@ elif chapter == "Price & competition":
         fig = go.Figure(go.Bar(x=yearly_sov.index.astype(str), y=yearly_sov.values, marker_color=LONG_C,
                                text=[f"{v:.0%}" for v in yearly_sov.values], textposition="outside", cliponaxis=False,
                                hovertemplate="%{x}: %{y:.0%} share of voice<extra></extra>"))
-        fig.update_layout(title="Our share of voice (our ad spend ÷ all banks' ad spend)", yaxis_tickformat=".0%",
+        fig.update_layout(title="Share of voice: our paid ads ÷ all banks' ads", yaxis_tickformat=".0%",
                           yaxis_range=[0, max(0.4, float(yearly_sov.max()) * 1.25)])
         show(fig, 300, "closest")
         st.markdown(f"""

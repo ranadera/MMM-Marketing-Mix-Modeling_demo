@@ -154,16 +154,20 @@ def _media_matrix(spend: pd.DataFrame, params: dict) -> pd.DataFrame:
 
 
 def fit_stage(y, spend: pd.DataFrame, controls: pd.DataFrame, decays, positive_controls=(),
-              n_rounds: int = 2, fit_rows=None) -> Stage:
+              n_rounds: int = 2, fit_rows=None, scale=None) -> Stage:
     """Find each channel's adstock/saturation settings, then run the regression.
 
     "Coordinate search": start with middle-of-the-road guesses, then improve one
     channel at a time (keeping the others fixed) and keep whatever lowers the error.
     `fit_rows` lets us fit on part of the data (for the hold-out test).
+    `scale` overrides the level that half-saturation candidates are multiples of (default: the
+    input's average), e.g. the typical offer size for an input that is zero most weeks.
     """
     rows = slice(None) if fit_rows is None else slice(0, fit_rows)
     y_fit = np.asarray(y, float)[rows]
-    means = spend.mean()
+    means = spend.mean().copy()
+    for ch, level in (scale or {}).items():
+        means[ch] = level
     positive = list(spend.columns) + list(positive_controls)
 
     def make(ch, decay, hs, shape):
@@ -210,6 +214,7 @@ class BankMMM:
     metrics: dict
     kpi: str = "new_accounts"        # which business line's KPI the sales equation explains
     extra_controls: tuple = ()       # line-specific outside factors (see LINE_FACTORS)
+    pricing: bool = True             # does the sales equation include our bonus and rate premium?
 
     @property
     def factors(self) -> dict:
@@ -221,6 +226,9 @@ class BankMMM:
     def k_brand(self) -> float:
         """Extra accounts per week for every +1 point of brand consideration."""
         return float(self.sales.coefs["brand_consideration"])
+
+    def brand_controls_X(self) -> pd.DataFrame:
+        return pd.DataFrame({c: self.data[c].to_numpy(float) for c in BRAND_CONTROLS})
 
     def bonus_response(self, bonus) -> np.ndarray:
         """Extra accounts per week while a sign-up bonus of `bonus` ($) is on offer."""
@@ -260,12 +268,16 @@ class BankMMM:
             out[f"long::{ch}"] = long
             out[CHANNEL_LABELS[ch]] = short + long
             total_media += short + long
+        bX, bc = self.brand_controls_X(), self.brand.coefs
         for col, label in self.factors.items():
             out[label] = (Xs[col] - Xs[col].mean()).to_numpy() * cs[col]
+            if col in BRAND_CONTROLS:  # rivals also act through consideration: count that path too
+                out[label] += self.k_brand * (bX[col] - bX[col].mean()).to_numpy() * bc[col]
         outside = out[list(self.factors.values())].sum(axis=1).to_numpy()
-        for col, label in PRICE_LEVERS.items():  # measured against no bonus and no rate premium
+        levers = PRICE_LEVERS if self.pricing else {}
+        for col, label in levers.items():  # measured against no bonus and no rate premium
             out[label] = Xs[col].to_numpy() * cs[col]
-        pricing = out[list(PRICE_LEVERS.values())].sum(axis=1).to_numpy()
+        pricing = out[list(levers.values())].sum(axis=1).to_numpy() if levers else 0.0
         out["Baseline"] = self.sales.fitted - total_media - outside - pricing
         return out
 
@@ -306,7 +318,7 @@ class BankMMM:
         return pd.DataFrame(rows)
 
 
-def build_inputs(df: pd.DataFrame, use_creative: bool = True, extra_controls=()):
+def build_inputs(df: pd.DataFrame, use_creative: bool = True, extra_controls=(), pricing: bool = True):
     """Prepare everything the two regressions need."""
     start = df["week"].min()
     spend = media_inputs(df, use_creative)
@@ -314,28 +326,36 @@ def build_inputs(df: pd.DataFrame, use_creative: bool = True, extra_controls=())
     cons_smooth = df["brand_consideration"].rolling(5, center=True, min_periods=1).mean().to_numpy()
     brand_controls = pd.DataFrame({c: df[c].to_numpy() for c in BRAND_CONTROLS})
     sales_controls = time_features(df["week"], start)
-    for col in [*OUTSIDE_FACTORS, *extra_controls, "savings_rate_premium"]:
+    for col in [*OUTSIDE_FACTORS, *extra_controls, *(["savings_rate_premium"] if pricing else [])]:
         sales_controls[col] = df[col].to_numpy()
     sales_controls["brand_consideration"] = cons_smooth
     return spend, cons_smooth, brand_controls, sales_controls
 
 
 def fit_bank_mmm(df: pd.DataFrame, use_creative: bool = True, fit_rows=None,
-                 kpi: str = "new_accounts", extra_controls=()) -> BankMMM:
+                 kpi: str = "new_accounts", extra_controls=(), pricing: bool | None = None) -> BankMMM:
     """Fit the two-stage model. `kpi` picks the business line's KPI column (default:
-    new personal accounts); `extra_controls` adds line-specific outside factors."""
+    new personal accounts); `extra_controls` adds line-specific outside factors.
+    `pricing` adds our sign-up bonus and savings-rate premium; by default only for personal
+    accounts, the product they are offered on."""
     df = df.reset_index(drop=True)
     extra_controls = tuple(extra_controls)
-    spend, cons_smooth, brand_controls, sales_controls = build_inputs(df, use_creative, extra_controls)
+    pricing = (kpi == "new_accounts") if pricing is None else pricing
+    spend, cons_smooth, brand_controls, sales_controls = build_inputs(df, use_creative, extra_controls, pricing)
     brand = fit_stage(cons_smooth, spend[BRAND_CHANNELS], brand_controls, BRAND_DECAYS, fit_rows=fit_rows)
     # Use the brand model's prediction of consideration (not the raw survey) in the
     # sales model: survey noise would otherwise make the brand effect look smaller
     # than it is ("attenuation bias"), a classic trap with tracking data.
     sales_controls["brand_consideration"] = brand.fitted
     # the sign-up bonus is fitted like a channel (carry-over + diminishing returns), in the sales equation only
-    sales_inputs = spend.assign(signup_bonus=df["signup_bonus"].to_numpy(float))
+    # (its half-saturation candidates are multiples of the typical offer, not of the all-week average)
+    sales_inputs, scale = spend, None
+    if pricing:
+        bonus = df["signup_bonus"].to_numpy(float)
+        sales_inputs = spend.assign(signup_bonus=bonus)
+        scale = {"signup_bonus": float(bonus[bonus > 0].mean()) if (bonus > 0).any() else 1.0}
     sales = fit_stage(df[kpi], sales_inputs, sales_controls, SHORT_DECAYS,
-                      positive_controls=["brand_consideration"], fit_rows=fit_rows)
+                      positive_controls=["brand_consideration"], fit_rows=fit_rows, scale=scale)
     n = len(df) if fit_rows is None else fit_rows
     metrics = {
         "sales_fit": error_metrics(df[kpi][:n], sales.fitted[:n]),
@@ -343,7 +363,7 @@ def fit_bank_mmm(df: pd.DataFrame, use_creative: bool = True, fit_rows=None,
     }
     if fit_rows is not None:  # hold-out performance on the weeks the model never saw
         metrics["sales_test"] = error_metrics(df[kpi][n:], sales.fitted[n:])
-    return BankMMM(df, brand, sales, use_creative, metrics, kpi, extra_controls)
+    return BankMMM(df, brand, sales, use_creative, metrics, kpi, extra_controls, pricing)
 
 
 # ---------------------------------------------------------------------------
@@ -438,7 +458,7 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
     both = pd.concat([hist, fut], ignore_index=True)
 
     # media inputs (TV weighted by creative score relative to the HISTORICAL average)
-    spend = both[CHANNELS + ["signup_bonus"]].astype(float).copy()
+    spend = both[CHANNELS + (["signup_bonus"] if m.pricing else [])].astype(float).copy()
     if m.use_creative:
         spend["tv"] = both["tv"] * both["tv_creative_score"] / hist["tv_creative_score"].mean()
 
@@ -450,7 +470,7 @@ def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks
 
     # stage B: new accounts
     X = time_features(both["week"], hist["week"].min())
-    for col in [*m.factors, "savings_rate_premium"]:
+    for col in [*m.factors, *(["savings_rate_premium"] if m.pricing else [])]:
         X[col] = both[col].to_numpy()
     X["brand_consideration"] = cons
     X = pd.concat([X, _media_matrix(spend, m.sales.media_params)], axis=1)
