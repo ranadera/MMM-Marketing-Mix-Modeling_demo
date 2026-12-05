@@ -270,6 +270,9 @@ class BankMMM:
         * Total ROI also counts the long-term brand effect.
         * mROI (marginal) = return on the NEXT dollar at today's spend level.
           Budget should move towards the channels with the highest mROI.
+
+        For a business-line model, "accounts" means units of that line's KPI (self.kpi, e.g.
+        new policies) and `value_per_account` must be the value of one such unit.
         """
         c = self.contributions()
         today = self.current_spend()
@@ -386,7 +389,7 @@ def optimise_budget(m: BankMMM, total_weekly_budget: float, max_change: float = 
 
 
 def forecast_next_year(m: BankMMM, weekly_plan: dict, creative_score=None, weeks: int = 52) -> pd.DataFrame:
-    """Week-by-week forecast for the next year.
+    """Week-by-week forecast for the next year (in units of m.kpi; "accounts" for the main model).
 
     * Spend: next year repeats last year's weekly pattern (same campaign timing and
       flighting), scaled so each channel's average matches `weekly_plan`.

@@ -466,16 +466,20 @@ def brand_tracker(df: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
     return m.reset_index(drop=True)
 
 
+def _write_csv(frame: pd.DataFrame, name: str) -> None:
+    """Write to a temporary file first, then swap it in, so a reader never sees a half-written file."""
+    tmp = DATA_DIR / f"{name}.tmp"
+    frame.to_csv(tmp, index=False)
+    tmp.replace(DATA_DIR / name)
+
+
 def main() -> None:
     data, truth = build(SEED)
-    data.attrs.get("tracker", pd.DataFrame()).to_csv(DATA_DIR / "brand_tracker_monthly.csv", index=False)
-    # write to a temporary file first, then swap it in, so a reader never sees a half-written file
-    tmp = DATA_DIR / "external_events.csv.tmp"
-    events_frame().to_csv(tmp, index=False)
-    tmp.replace(DATA_DIR / "external_events.csv")
-    data.to_csv(DATA_DIR / "bank_mmm_weekly.csv", index=False)   # what an analyst would receive
-    truth.to_csv(DATA_DIR / "true_parameters.csv", index=False)  # the answer key
-    data.attrs["line_truth"].to_csv(DATA_DIR / "true_parameters_by_line.csv", index=False)
+    _write_csv(data.attrs.get("tracker", pd.DataFrame()), "brand_tracker_monthly.csv")
+    _write_csv(events_frame(), "external_events.csv")
+    _write_csv(data, "bank_mmm_weekly.csv")                       # what an analyst would receive
+    _write_csv(truth, "true_parameters.csv")                      # the answer key
+    _write_csv(data.attrs["line_truth"], "true_parameters_by_line.csv")
     print(f"Saved {len(data)} weeks to {DATA_DIR / 'bank_mmm_weekly.csv'}")
     print(truth.round(0).to_string(index=False))
 
