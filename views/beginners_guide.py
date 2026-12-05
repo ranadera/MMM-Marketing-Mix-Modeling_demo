@@ -12,7 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from mmm_model import geometric_adstock, hill_saturation
-from ui_common import BANK, BASE_GREY, GREY, INK, LONG_C, PALETTE, SHORT_C, half_life, show
+from ui_common import BANK, BASE_GREY, INK, LONG_C, PALETTE, SHORT_C, half_life, show
 
 st.sidebar.markdown("### 🎓 Beginner's guide")
 st.sidebar.caption("Marketing Mix Modeling in simple terms. Go through the tabs from left to right, "
@@ -34,6 +34,11 @@ tabs = st.tabs([
     "9 · Reading the charts",
     "10 · Glossary & quiz",
 ])
+
+
+for _k in ("bg_season", "bg_tv", "bg_search"):  # toggles start switched on
+    st.session_state.setdefault(_k, True)
+st.session_state.setdefault("bg_decay", 0.6)
 
 
 def toy_weeks(n=52):
@@ -91,10 +96,12 @@ Switch the layers on and off below to see how each one shapes the total. (A made
     tv = 300 * hill_saturation(geometric_adstock(tv_spend, 0.6), 50, 1.5)
     search = 120 + 40 * np.sin(w / 3)
     c1, c2, c3 = st.columns(3)
-    show_season = c1.toggle("Seasonality", value=True)
-    show_tv = c2.toggle("TV campaigns", value=True)
-    show_search = c3.toggle("Paid search", value=True)
-    layers = [("Baseline", base, BASE_GREY, True), ("Seasonality", season, GREY, show_season),
+    show_season = c1.toggle("Seasonality", key="bg_season")
+    show_tv = c2.toggle("TV campaigns", key="bg_tv")
+    show_search = c3.toggle("Paid search", key="bg_search")
+    # Seasonality goes up AND down, so it reshapes the baseline layer instead of stacking on top of it
+    base_layer = ("Baseline + seasonality", base + season) if show_season else ("Baseline", base)
+    layers = [(base_layer[0], base_layer[1], BASE_GREY, True),
               ("TV campaigns", tv, PALETTE[0], show_tv), ("Paid search", search, PALETTE[1], show_search)]
     fig = go.Figure()
     for name, vals, color, on in layers:
@@ -119,7 +126,7 @@ a mortgage, the name comes back to you. **The ad kept working after it stopped a
 MMM captures this with **adstock** (also called *carry-over*): each week, the ad keeps a share of last week's effect.
 Move the slider to see what different memories look like.
 """)
-    decay = st.slider("Share of the effect that carries over to the next week", 0.0, 0.9, 0.6, 0.1, key="bg_decay")
+    decay = st.slider("Share of the effect that carries over to the next week", 0.0, 0.9, step=0.1, key="bg_decay")
     weeks = np.arange(20)
     burst = np.where((weeks >= 2) & (weeks <= 4), 100.0, 0.0)
     fig = go.Figure()

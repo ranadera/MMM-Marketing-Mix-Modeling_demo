@@ -55,17 +55,19 @@ CHAPTERS = [
 # ---------------------------------------------------------------------------
 st.sidebar.markdown(f"### 🏦 {BANK}")
 st.sidebar.caption("Marketing Mix Review, 2022 to 2025. Fictional bank, synthetic data.")
-st.session_state.setdefault("chapter", CHAPTERS[0])
+# Defaults live in session_state (and app.py keeps them alive across page switches)
+for _k, _v in {"chapter": CHAPTERS[0], "level": "Executive", "value_per_account": 450, "tv_score": 3.5}.items():
+    st.session_state.setdefault(_k, _v)
 chapter = st.sidebar.radio("Chapters", CHAPTERS, key="chapter",
                            format_func=lambda c: f"{CHAPTERS.index(c)}. {c}" if CHAPTERS.index(c) else f"★ {c}")
 st.sidebar.divider()
-level = st.sidebar.segmented_control("Detail level", ["Executive", "Detailed", "Analyst"], default="Executive",
+level = st.sidebar.segmented_control("Detail level", ["Executive", "Detailed", "Analyst"], key="level",
                                      help="Executive: headline and proof only. Detailed: tables and extra charts. "
                                           "Analyst: methods and caveats too.") or "Executive"
 DETAIL = level in ("Detailed", "Analyst")
 ANALYST = level == "Analyst"
 value_per_account = st.sidebar.number_input(
-    "Value of one new account ($, first-year revenue)", min_value=50, max_value=2000, value=450, step=25,
+    "Value of one new account ($, first-year revenue)", min_value=50, max_value=2000, step=25, key="value_per_account",
     help="Turns 'new accounts' into dollars. Change it to see how ROI moves.")
 st.sidebar.caption("New to MMM? Open the **Beginner's guide** page at the top of this sidebar.")
 
@@ -82,21 +84,24 @@ annual_budget_m = weekly_budget * 52 / 1000
 
 @st.cache_data
 def best_plan(_m, budget):
-    return optimise_budget(_m, budget)
+    return optimise_budget(_m, budget, creative_score=3.5)
 
 
+# All plan comparisons assume an average (3.5-star) TV ad, the same as the planner's "today"
 opt_plan = best_plan(model, weekly_budget)
-today_out = plan_outcome(model, avg_spend, value_per_account)
-opt_out = plan_outcome(model, opt_plan, value_per_account)
+today_out = plan_outcome(model, avg_spend, value_per_account, creative_score=3.5)
+opt_out = plan_outcome(model, opt_plan, value_per_account, creative_score=3.5)
 uplift_accounts_yr = (opt_out.weekly_accounts.sum() - today_out.weekly_accounts.sum()) * 52
 uplift_rev_yr = uplift_accounts_yr * value_per_account / 1e6
 uplift_pct = opt_out.weekly_accounts.sum() / today_out.weekly_accounts.sum() - 1
 
-# Confidence per channel = how much its ROI moved across 6 simulated worlds (chapter 8)
+# Stability of each channel's estimate = how much its ROI moved across 6 re-runs on
+# re-simulated data (chapter 8). NOTE: this measures repeatability, not accuracy: a
+# stable estimate can still be biased, so big moves are still worth validating.
 _stab = R["stability"].groupby("channel")["estimated_ROI"].agg(["min", "max", "median"])
 _spread = (_stab["max"] - _stab["min"]) / _stab["median"]
-CONFIDENCE = {ch: ("High" if s < 0.5 else "Medium" if s < 1.0 else "Low") for ch, s in _spread.items()}
-UNCERTAIN = {ch for ch, c in CONFIDENCE.items() if c == "Low"}
+STABILITY = {ch: ("Stable" if s < 0.5 else "Moderate" if s < 1.0 else "Unstable") for ch, s in _spread.items()}
+UNCERTAIN = {ch for ch, c in STABILITY.items() if c == "Unstable"}
 
 # Creative: value of moving from an average (3.5-star) ad to the best (4.5-star) ad
 _tv = avg_spend["tv"]
@@ -451,7 +456,7 @@ elif chapter == CHAPTERS[5]:
 
     if DETAIL:
         table = roi[["channel", "spend_$M", "accounts", "cost_per_account_$", "revenue_$M", "ROI_short", "ROI", "mROI"]]
-        table = table.assign(Confidence=table.channel.map(CONFIDENCE)).rename(columns={
+        table = table.assign(Stability=table.channel.map(STABILITY)).rename(columns={
             "channel": "Channel", "spend_$M": "Spend ($M)", "accounts": "Accounts", "cost_per_account_$": "Cost per account ($)",
             "revenue_$M": "Revenue ($M)", "ROI_short": "Short-term ROI", "ROI": "Total ROI", "mROI": "Marginal ROI"})
         st.dataframe(table.sort_values("Marginal ROI", ascending=False).style.format({
@@ -496,16 +501,22 @@ elif chapter == CHAPTERS[6]:
         if st.button("✨ Load the recommended plan", width="stretch", type="primary"):
             for ch in CHANNELS:
                 st.session_state[f"s_{ch}"] = int(round((opt_plan[ch] / avg_spend[ch] - 1) * 100))
+            st.session_state["exact_plan"] = dict(opt_plan)  # sliders show whole %, the plan keeps exact spends
         if st.button("↺ Reset to today's plan", width="stretch"):
             for ch in CHANNELS:
                 st.session_state[f"s_{ch}"] = 0
+            st.session_state.pop("exact_plan", None)
         score = st.select_slider("TV creative pre-test score next year", options=[2.0, 2.5, 3.0, 3.5, 4.0, 4.5],
-                                 value=3.5)
+                                 key="tv_score")
         plan = {}
         for ch in CHANNELS:
             pct = st.slider(f"{CHANNEL_LABELS[ch]} (today ${avg_spend[ch]:,.0f}K/week)", -50, 50, key=f"s_{ch}",
                             format="%d%%")
             plan[ch] = avg_spend[ch] * (1 + pct / 100)
+        # If the recommended plan is loaded and untouched, use its exact (same-total) spends
+        exact = st.session_state.get("exact_plan")
+        if exact and all(st.session_state[f"s_{c}"] == int(round((exact[c] / avg_spend[c] - 1) * 100)) for c in CHANNELS):
+            plan = dict(exact)
 
     today = plan_outcome(model, avg_spend, value_per_account, creative_score=3.5)
     new = plan_outcome(model, plan, value_per_account, creative_score=score)
@@ -555,9 +566,9 @@ elif chapter == CHAPTERS[7]:
     rec = pd.DataFrame({"Channel": LABELS,
                         "Budget move": [opt_plan[c] / avg_spend[c] - 1 for c in CHANNELS],
                         "Marginal ROI": [roi.set_index("key").loc[c, "mROI"] for c in CHANNELS]})
-    rec["Confidence"] = rec.Channel.map(CONFIDENCE)
-    rec["Next step"] = np.where(rec.Confidence == "Low", "Test first",
-                                np.where(rec["Budget move"].abs() < 0.1, "Hold", "Move"))
+    rec["Estimate stability"] = rec.Channel.map(STABILITY)
+    rec["Next step"] = np.where(rec["Estimate stability"] == "Unstable", "Test first",
+                                np.where(rec["Budget move"].abs() < 0.1, "Hold", "Move, track vs plan"))
     rec = rec.sort_values("Budget move", ascending=False)
 
     c1, c2 = st.columns([1, 1], gap="large")
@@ -567,16 +578,18 @@ elif chapter == CHAPTERS[7]:
         st.markdown("#### By channel")
         st.dataframe(rec.style.format({"Budget move": "{:+.0%}", "Marginal ROI": "${:.2f}"}),
                      hide_index=True, width="stretch")
-        st.caption("Confidence comes from re-running the model on 6 simulated datasets (see *How confident are we?*).")
+        st.caption("Stability = how much the estimate moved when we re-ran the model on 6 re-simulated datasets "
+                   "(see *How confident are we?*). Stable is not the same as proven: a stable estimate can still be "
+                   "biased, so every move is tracked against plan and the big ones are worth a test.")
 
     st.markdown("""
 #### Decisions and owners
 | # | Decision | Owner | How we'll know it worked |
 |---|---|---|---|
-| 1 | Re-mix next year's budget as shown, starting with the high-confidence moves | Media planning | Accounts per $ rise vs plan |
+| 1 | Re-mix next year's budget as shown, starting with the most stable estimates | Media planning | Accounts per $ rise vs plan |
 | 2 | Protect brand media; judge it on brand consideration *and* accounts, not this week's sales | CMO / Brand | Consideration trend in the tracker |
 | 3 | Only air TV ads that score 3.5+ stars in pre-testing; brief for story-led creative | Creative / Agency | Pre-test scores vs in-market results |
-| 4 | Geo-test the low-confidence channels before the full move | Analytics | Test vs control regions |
+| 4 | Geo-test the unstable channels before the full move, and the biggest stable moves soon after | Analytics | Test vs control regions |
 | 5 | Refresh the model every quarter with one command; spend analyst time on insight | Analytics | Report ready the week data lands |
 """)
     footer()
@@ -591,8 +604,8 @@ elif chapter == CHAPTERS[8]:
     agg = stab.groupby("channel").agg(lo=("estimated_ROI", "min"), hi=("estimated_ROI", "max"),
                                       mid=("estimated_ROI", "median"), true=("true_ROI", "mean"))
     agg = agg.loc[[c for c in LABELS if c in agg.index]].iloc[::-1]
-    high = [c for c in LABELS if CONFIDENCE.get(c) == "High"]
-    low = [c for c in LABELS if CONFIDENCE.get(c) == "Low"]
+    high = [c for c in LABELS if STABILITY.get(c) == "Stable"]
+    low = [c for c in LABELS if STABILITY.get(c) == "Unstable"]
     header("Confident on the big calls, cautious on the small channels",
            f"The model predicts weeks it has never seen within {ho.metrics['sales_test']['mape']:.1f}% and finds the true "
            f"answer for the big channels ({', '.join(high)}). For {', '.join(low)} the estimates move around, so we test "

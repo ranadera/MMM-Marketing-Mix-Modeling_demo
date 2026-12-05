@@ -16,7 +16,7 @@ default settings ($450 first-year revenue per account). If you change the inputs
 **1. Start with the answer (Executive summary, about 1 minute)**
 > "Marketing drives about a third of our new accounts, and every dollar returns about $2.88.
 > But if we only count this week's sales, that drops to $2.15. A quarter of marketing's value arrives later,
-> through the brand. And if we re-mix the same budget, we can add about 21,000 accounts, or $9.5M, a year."
+> through the brand. And if we re-mix the same budget, we can add about 20,500 accounts, or $9.2M, a year."
 
 **2. Why the brand matters (chapter 3, about 1 minute)**
 > "Each point of brand consideration is worth about 500 accounts a week. TV, Out-of-Home and Radio look
@@ -29,7 +29,7 @@ default settings ($450 first-year revenue per account). If you change the inputs
 > same TV budget. Story-led ads beat rate-and-feature ads."
 
 **4. What to do (chapter 7, about 1 minute)**
-> "Re-mix, don't cut. Raise the creative bar. Every move has a confidence rating: we make the high-confidence moves
+> "Re-mix, don't cut. Raise the creative bar. Every move has a stability rating: we make the stable moves
 > now, and for the channels flagged *test first* we run a geo experiment before the full move."
 
 **5. Why you can trust it, and where you can't (chapter 8, about 1 minute)**

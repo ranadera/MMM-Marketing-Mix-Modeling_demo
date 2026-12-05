@@ -29,7 +29,7 @@ then the chart that proves it. Previous / next buttons let you present it like a
 | 4. Creative: the multiplier | Do pre-test scores predict in-market results, and what is a better ad worth? |
 | 5. Where the next dollar works hardest | ROI vs marginal ROI, response curves |
 | 6. Plan & forecast | What-if sliders, the recommended plan and a 52-week forecast |
-| 7. Recommendations & decisions | Budget moves with a confidence rating, decisions and owners |
+| 7. Recommendations & decisions | Budget moves with a stability rating, decisions and owners |
 | 8. How confident are we? | Hold-out test, recovery of the true answer, stability across 6 re-runs |
 | 9. Appendix: method | How the analysis was done, and its limits |
 
